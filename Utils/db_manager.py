@@ -1,0 +1,1335 @@
+"""
+db_manager.py
+─────────────────────────────────────────────────────────────────────────────
+Gerenciador do banco de dados SQLite — gestao_ponto.db
+
+Tabelas:
+  • envios_divergencias  — histórico mensal de divergências de ponto
+  • envios_faltas        — histórico mensal de faltas
+  • resumo_mensal        — consolidado automático por mês e tipo
+
+Uso:
+  from db_manager import DB
+
+  # Salvar envios
+  DB.salvar_divergencias(lista_de_envios)
+  DB.salvar_faltas(lista_de_envios)
+
+  # Consultar
+  df = DB.consultar_divergencias(mes="2026-06")
+  df = DB.consultar_faltas(mes="2026-06")
+  df = DB.resumo_mensal(mes="2026-06")
+
+  # Atualizar status de uma filial
+  DB.atualizar_status_divergencia(sigla="MTZ", mes="2026-06",
+                                   status_final="Concluído", respondeu=True)
+
+Castrillon Autopeças  |  By: LuCa$
+─────────────────────────────────────────────────────────────────────────────
+"""
+
+import os
+import json
+import sqlite3
+import shutil
+import threading
+from contextlib import contextmanager
+from datetime import datetime, timedelta
+
+# ── Localiza a pasta Data/ percorrendo a árvore até encontrá-la ──────────────
+_UTILS_DIR = os.path.dirname(os.path.abspath(__file__))
+
+def _encontrar_root(inicio: str, marcador: str = "Data") -> str:
+    atual = inicio
+    for _ in range(6):
+        if os.path.isdir(os.path.join(atual, marcador)):
+            return atual
+        pai = os.path.dirname(atual)
+        if pai == atual:
+            break
+        atual = pai
+    return inicio
+
+_ROOT_DIR = _encontrar_root(_UTILS_DIR)
+DB_PATH   = os.path.join(_ROOT_DIR, "Data", "gestao_ponto.db")
+
+# Garante que Data/ existe
+os.makedirs(os.path.dirname(DB_PATH), exist_ok=True)
+
+# Lock para operações thread-safe (Streamlit roda em threads paralelas)
+_lock = threading.Lock()
+
+
+# =============================================================================
+# 🔌 CONEXÃO
+# =============================================================================
+
+@contextmanager
+def _conn():
+    """Context manager que abre, comita e fecha a conexão com segurança."""
+    con = sqlite3.connect(DB_PATH, timeout=10, check_same_thread=False)
+    con.row_factory = sqlite3.Row          # resultados como dicionários
+    con.execute("PRAGMA journal_mode=WAL")  # permite leitura concorrente
+    con.execute("PRAGMA foreign_keys=ON")
+    try:
+        yield con
+        con.commit()
+    except Exception:
+        con.rollback()
+        raise
+    finally:
+        con.close()
+
+
+# =============================================================================
+# 🏗️  CRIAÇÃO DAS TABELAS
+# =============================================================================
+
+def criar_tabelas():
+    """Cria as tabelas se ainda não existirem. Seguro para rodar múltiplas vezes."""
+    with _conn() as con:
+        con.executescript("""
+        -- ── Divergências de Ponto ──────────────────────────────────────────
+        CREATE TABLE IF NOT EXISTS envios_divergencias (
+            id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+            mes_referencia      TEXT    NOT NULL,          -- '2026-06'
+            sigla               TEXT    NOT NULL,          -- 'MTZ'
+            email               TEXT,
+            arquivo             TEXT,
+            data_envio          TEXT,
+            qtd_divergencias    INTEGER DEFAULT 0,
+            por_tipo            TEXT,                      -- JSON serializado
+            aba_lida            TEXT,
+            status_envio        TEXT    DEFAULT 'Sucesso',
+            status_final        TEXT    DEFAULT 'Aguardando Resposta',
+            respondeu           INTEGER DEFAULT 0,         -- 0/1 (booleano)
+            ajustado            INTEGER DEFAULT 0,
+            data_resposta       TEXT,
+            data_ajuste         TEXT,
+            tentativas          INTEGER DEFAULT 1,
+            erro                TEXT,
+            observacoes         TEXT,
+            gravado_em          TEXT    DEFAULT (strftime('%Y-%m-%d %H:%M', 'now', 'localtime')),
+            UNIQUE(mes_referencia, sigla)                  -- 1 registro por filial/mês
+        );
+
+        -- ── Faltas ──────────────────────────────────────────────────────────
+        CREATE TABLE IF NOT EXISTS envios_faltas (
+            id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+            mes_referencia      TEXT    NOT NULL,          -- '2026-06'
+            sigla               TEXT    NOT NULL,          -- 'MTZ'
+            email               TEXT,
+            arquivo             TEXT,
+            data_envio          TEXT,
+            total_faltas        INTEGER DEFAULT 0,
+            qtd_colaboradores   INTEGER DEFAULT 0,
+            qtd_registros       INTEGER DEFAULT 0,
+            status_envio        TEXT    DEFAULT 'Sucesso',
+            status_final        TEXT    DEFAULT 'Aguardando Resposta',
+            respondeu           INTEGER DEFAULT 0,
+            data_resposta       TEXT,
+            tentativas          INTEGER DEFAULT 1,
+            erro                TEXT,
+            observacoes         TEXT,
+            gravado_em          TEXT    DEFAULT (strftime('%Y-%m-%d %H:%M', 'now', 'localtime')),
+            UNIQUE(mes_referencia, sigla)                  -- 1 registro por filial/mês
+        );
+
+        -- ── Resumo Mensal ────────────────────────────────────────────────────
+        CREATE TABLE IF NOT EXISTS resumo_mensal (
+            id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+            mes_referencia      TEXT    NOT NULL,
+            tipo                TEXT    NOT NULL,          -- 'divergencias' ou 'faltas'
+            total_filiais       INTEGER DEFAULT 0,
+            total_ocorrencias   INTEGER DEFAULT 0,         -- divergências ou faltas
+            filiais_responderam INTEGER DEFAULT 0,
+            filiais_pendentes   INTEGER DEFAULT 0,
+            filiais_concluidas  INTEGER DEFAULT 0,
+            gerado_em           TEXT    DEFAULT (strftime('%Y-%m-%d %H:%M', 'now', 'localtime')),
+            UNIQUE(mes_referencia, tipo)
+        );
+
+        -- ── Índices para performance ─────────────────────────────────────────
+        CREATE INDEX IF NOT EXISTS idx_div_mes    ON envios_divergencias(mes_referencia);
+        CREATE INDEX IF NOT EXISTS idx_div_sigla  ON envios_divergencias(sigla);
+        CREATE INDEX IF NOT EXISTS idx_div_status ON envios_divergencias(status_final);
+        CREATE INDEX IF NOT EXISTS idx_fal_mes    ON envios_faltas(mes_referencia);
+        CREATE INDEX IF NOT EXISTS idx_fal_sigla  ON envios_faltas(sigla);
+        CREATE INDEX IF NOT EXISTS idx_fal_status ON envios_faltas(status_final);
+
+        -- ── Fechamentos (Painel de Governança) ──────────────────────────────
+        CREATE TABLE IF NOT EXISTS fechamentos (
+            id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+            competencia         TEXT    NOT NULL,          -- '2026-06'
+            tipo                TEXT    NOT NULL,          -- 'divergencias' | 'faltas'
+            responsavel         TEXT,
+            data_inicio         TEXT,
+            data_conclusao      TEXT,
+            duracao_minutos     INTEGER,
+            prazo_previsto      TEXT,
+            filiais_esperadas   INTEGER DEFAULT 0,
+            filiais_processadas INTEGER DEFAULT 0,
+            total_ocorrencias   INTEGER DEFAULT 0,
+            observacoes         TEXT,
+            gravado_em          TEXT    DEFAULT (strftime('%Y-%m-%d %H:%M', 'now', 'localtime'))
+        );
+
+        -- ── Histórico de Indicadores (série temporal gerencial) ──────────────
+        CREATE TABLE IF NOT EXISTS historico_indicadores (
+            id                       INTEGER PRIMARY KEY AUTOINCREMENT,
+            competencia              TEXT    NOT NULL,     -- '2026-06'
+            tipo                     TEXT    NOT NULL,     -- 'divergencias' | 'faltas'
+            total_envios             INTEGER DEFAULT 0,
+            total_ocorrencias        INTEGER DEFAULT 0,
+            media_ocorrencias_filial REAL    DEFAULT 0,
+            filiais_responderam      INTEGER DEFAULT 0,
+            filiais_ajustadas        INTEGER DEFAULT 0,
+            filiais_concluidas       INTEGER DEFAULT 0,
+            taxa_resposta            REAL    DEFAULT 0,
+            taxa_resolucao           REAL    DEFAULT 0,
+            total_tentativas         INTEGER DEFAULT 0,
+            filiais_retrabalho       INTEGER DEFAULT 0,
+            prazo_previsto           TEXT,
+            data_fechamento          TEXT,
+            dias_atraso              INTEGER,              -- negativo = antecipado
+            dentro_prazo             INTEGER,              -- 0/1
+            gravado_em               TEXT    DEFAULT (strftime('%Y-%m-%d %H:%M', 'now', 'localtime')),
+            UNIQUE(competencia, tipo)
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_fech_comp ON fechamentos(competencia);
+        CREATE INDEX IF NOT EXISTS idx_fech_tipo ON fechamentos(tipo);
+        CREATE INDEX IF NOT EXISTS idx_hist_comp ON historico_indicadores(competencia);
+        CREATE INDEX IF NOT EXISTS idx_hist_tipo ON historico_indicadores(tipo);
+
+        -- ── Histórico de Fechamentos de Ponto (Auditoria) ───────────────────
+        CREATE TABLE IF NOT EXISTS historico_fechamentos_ponto (
+            id                       INTEGER PRIMARY KEY AUTOINCREMENT,
+            competencia              TEXT    NOT NULL UNIQUE,   -- '2026-06'
+            data_inicio_tratamento   TEXT,                      -- dia 12 do mês
+            data_fechamento          TEXT,                      -- quando concluiu (manual)
+            dias_para_fechamento     INTEGER,                   -- data_fechamento - data_inicio
+            prazo_previsto           TEXT,                      -- dia 21 do mês seguinte
+            total_divergencias       INTEGER DEFAULT 0,
+            total_faltas             INTEGER DEFAULT 0,
+            total_filiais            INTEGER DEFAULT 0,
+            pendencias_remanescentes INTEGER DEFAULT 0,
+            responsavel              TEXT,                      -- manual
+            status                   TEXT    DEFAULT 'Aberto', -- Aberto|Em Tratamento|Concluído
+            observacoes              TEXT,                      -- manual
+            gravado_em               TEXT    DEFAULT (strftime('%Y-%m-%d %H:%M', 'now', 'localtime')),
+            atualizado_em            TEXT    DEFAULT (strftime('%Y-%m-%d %H:%M', 'now', 'localtime'))
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_hfp_comp   ON historico_fechamentos_ponto(competencia);
+        CREATE INDEX IF NOT EXISTS idx_hfp_status ON historico_fechamentos_ponto(status);
+        """)
+
+    # Migração: adiciona colunas de validação ao ciclo de divergências
+    with _conn() as con:
+        for _col_sql in [
+            "ALTER TABLE envios_divergencias ADD COLUMN validado       INTEGER DEFAULT 0",
+            "ALTER TABLE envios_divergencias ADD COLUMN data_validacao TEXT",
+        ]:
+            try:
+                con.execute(_col_sql)
+            except Exception:
+                pass  # coluna já existe — seguro ignorar
+
+    # Migração: período do ciclo de ponto (12/mês anterior → 11/mês atual)
+    with _conn() as con:
+        for _col_sql in [
+            "ALTER TABLE historico_fechamentos_ponto ADD COLUMN data_inicio_periodo TEXT",
+            "ALTER TABLE historico_fechamentos_ponto ADD COLUMN data_fim_periodo    TEXT",
+        ]:
+            try:
+                con.execute(_col_sql)
+            except Exception:
+                pass  # coluna já existe — seguro ignorar
+        # Retroativamente preenche registros existentes via SQL puro
+        con.execute("""
+            UPDATE historico_fechamentos_ponto
+            SET
+                data_inicio_periodo = CASE
+                    WHEN CAST(SUBSTR(competencia, 6, 2) AS INTEGER) = 1
+                    THEN (CAST(SUBSTR(competencia, 1, 4) AS INTEGER) - 1) || '-12-12'
+                    ELSE SUBSTR(competencia, 1, 4) || '-'
+                         || PRINTF('%02d', CAST(SUBSTR(competencia, 6, 2) AS INTEGER) - 1)
+                         || '-12'
+                END,
+                data_fim_periodo = competencia || '-11'
+            WHERE data_inicio_periodo IS NULL
+        """)
+
+
+# =============================================================================
+# 💾 SALVAR ENVIOS
+# =============================================================================
+
+def salvar_divergencias(envios: list[dict]) -> int:
+    """
+    Salva lista de envios de divergências no banco.
+    Se a filial já existe no mês, atualiza (INSERT OR REPLACE).
+    Retorna quantidade de registros gravados.
+    """
+    if not envios:
+        return 0
+
+    criar_tabelas()
+    fazer_backup()   # 1x por dia, silencioso
+    gravados = 0
+
+    with _lock:
+        with _conn() as con:
+            for e in envios:
+                mes = e.get("periodo_referencia") or _extrair_mes(e.get("data_envio", ""))
+                por_tipo_json = json.dumps(e.get("por_tipo") or {}, ensure_ascii=False)
+
+                con.execute("""
+                    INSERT INTO envios_divergencias
+                        (mes_referencia, sigla, email, arquivo, data_envio,
+                         qtd_divergencias, por_tipo, aba_lida,
+                         status_envio, status_final,
+                         respondeu, ajustado, data_resposta, data_ajuste,
+                         tentativas, erro, observacoes)
+                    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                    ON CONFLICT(mes_referencia, sigla) DO UPDATE SET
+                        email            = excluded.email,
+                        arquivo          = excluded.arquivo,
+                        data_envio       = excluded.data_envio,
+                        qtd_divergencias = excluded.qtd_divergencias,
+                        por_tipo         = excluded.por_tipo,
+                        aba_lida         = excluded.aba_lida,
+                        status_envio     = excluded.status_envio,
+                        status_final     = excluded.status_final,
+                        respondeu        = excluded.respondeu,
+                        ajustado         = excluded.ajustado,
+                        data_resposta    = excluded.data_resposta,
+                        data_ajuste      = excluded.data_ajuste,
+                        tentativas       = excluded.tentativas,
+                        erro             = excluded.erro,
+                        gravado_em       = strftime('%Y-%m-%d %H:%M', 'now', 'localtime')
+                """, (
+                    mes,
+                    e.get("sigla", ""),
+                    e.get("email", ""),
+                    e.get("arquivo", ""),
+                    e.get("data_envio", ""),
+                    int(e.get("qtd_divergencias") or 0),
+                    por_tipo_json,
+                    e.get("aba_lida", ""),
+                    e.get("status_envio", "Sucesso"),
+                    e.get("status_final", "Aguardando Resposta"),
+                    1 if e.get("respondeu") else 0,
+                    1 if e.get("ajustado") else 0,
+                    e.get("data_resposta"),
+                    e.get("data_ajuste"),
+                    int(e.get("tentativas") or 1),
+                    e.get("erro", ""),
+                    e.get("observacoes", ""),
+                ))
+                gravados += 1
+
+            _atualizar_resumo_mensal(con, mes, "divergencias")
+
+    return gravados
+
+
+def salvar_faltas(envios: list[dict]) -> int:
+    """
+    Salva lista de envios de faltas no banco.
+    Se a filial já existe no mês, atualiza.
+    Retorna quantidade de registros gravados.
+    """
+    if not envios:
+        return 0
+
+    criar_tabelas()
+    fazer_backup()   # 1x por dia, silencioso
+    gravados = 0
+
+    with _lock:
+        with _conn() as con:
+            for e in envios:
+                mes = e.get("periodo_referencia") or _extrair_mes(e.get("data_envio", ""))
+
+                con.execute("""
+                    INSERT INTO envios_faltas
+                        (mes_referencia, sigla, email, arquivo, data_envio,
+                         total_faltas, qtd_colaboradores, qtd_registros,
+                         status_envio, status_final,
+                         respondeu, data_resposta,
+                         tentativas, erro, observacoes)
+                    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                    ON CONFLICT(mes_referencia, sigla) DO UPDATE SET
+                        email             = excluded.email,
+                        arquivo           = excluded.arquivo,
+                        data_envio        = excluded.data_envio,
+                        total_faltas      = excluded.total_faltas,
+                        qtd_colaboradores = excluded.qtd_colaboradores,
+                        qtd_registros     = excluded.qtd_registros,
+                        status_envio      = excluded.status_envio,
+                        status_final      = excluded.status_final,
+                        respondeu         = excluded.respondeu,
+                        data_resposta     = excluded.data_resposta,
+                        tentativas        = excluded.tentativas,
+                        erro              = excluded.erro,
+                        gravado_em        = strftime('%Y-%m-%d %H:%M', 'now', 'localtime')
+                """, (
+                    mes,
+                    e.get("sigla", ""),
+                    e.get("email", ""),
+                    e.get("arquivo", ""),
+                    e.get("data_envio", ""),
+                    int(e.get("total_faltas") or 0),
+                    int(e.get("qtd_colaboradores") or 0),
+                    int(e.get("qtd_registros") or 0),
+                    e.get("status_envio", "Sucesso"),
+                    e.get("status_final", "Aguardando Resposta"),
+                    1 if e.get("respondeu") else 0,
+                    e.get("data_resposta"),
+                    int(e.get("tentativas") or 1),
+                    e.get("erro", ""),
+                    e.get("observacoes", ""),
+                ))
+                gravados += 1
+
+            _atualizar_resumo_mensal(con, mes, "faltas")
+
+    return gravados
+
+
+# =============================================================================
+# 🔄 ATUALIZAR STATUS
+# =============================================================================
+
+def atualizar_status_divergencia(sigla: str, mes: str, **campos) -> bool:
+    """
+    Atualiza campos de status de uma filial no mês informado.
+
+    Campos aceitos: status_final, respondeu, ajustado,
+                    data_resposta, data_ajuste, observacoes
+
+    Exemplo:
+        DB.atualizar_status_divergencia(
+            sigla="MTZ", mes="2026-06",
+            status_final="Concluído", respondeu=True
+        )
+    """
+    PERMITIDOS = {"status_final", "respondeu", "ajustado",
+                  "data_resposta", "data_ajuste", "observacoes"}
+    campos_validos = {k: v for k, v in campos.items() if k in PERMITIDOS}
+    if not campos_validos:
+        return False
+
+    # Converte booleanos para inteiros
+    for k in ("respondeu", "ajustado"):
+        if k in campos_validos:
+            campos_validos[k] = 1 if campos_validos[k] else 0
+
+    set_clause = ", ".join(f"{k} = ?" for k in campos_validos)
+    valores = list(campos_validos.values()) + [mes, sigla]
+
+    with _lock:
+        with _conn() as con:
+            cur = con.execute(
+                f"UPDATE envios_divergencias SET {set_clause} "
+                f"WHERE mes_referencia = ? AND sigla = ?",
+                valores
+            )
+            _atualizar_resumo_mensal(con, mes, "divergencias")
+            return cur.rowcount > 0
+
+
+def atualizar_status_falta(sigla: str, mes: str, **campos) -> bool:
+    """
+    Atualiza campos de status de faltas de uma filial no mês.
+    Campos aceitos: status_final, respondeu, data_resposta, observacoes
+    """
+    PERMITIDOS = {"status_final", "respondeu", "data_resposta", "observacoes",
+                  "total_faltas", "qtd_colaboradores", "qtd_registros"}
+    campos_validos = {k: v for k, v in campos.items() if k in PERMITIDOS}
+    if not campos_validos:
+        return False
+
+    if "respondeu" in campos_validos:
+        campos_validos["respondeu"] = 1 if campos_validos["respondeu"] else 0
+    for k in ("total_faltas", "qtd_colaboradores", "qtd_registros"):
+        if k in campos_validos and campos_validos[k] is not None:
+            campos_validos[k] = int(campos_validos[k])
+
+    set_clause = ", ".join(f"{k} = ?" for k in campos_validos)
+    valores = list(campos_validos.values()) + [mes, sigla]
+
+    with _lock:
+        with _conn() as con:
+            cur = con.execute(
+                f"UPDATE envios_faltas SET {set_clause} "
+                f"WHERE mes_referencia = ? AND sigla = ?",
+                valores
+            )
+            _atualizar_resumo_mensal(con, mes, "faltas")
+            return cur.rowcount > 0
+
+
+# =============================================================================
+# 🔍 CONSULTAS
+# =============================================================================
+
+def consultar_divergencias(mes: str | None = None,
+                            sigla: str | None = None,
+                            status: str | None = None) -> list[dict]:
+    """
+    Retorna lista de dicionários com os envios de divergências.
+    Filtra por mes_referencia, sigla e/ou status_final se informados.
+    """
+    criar_tabelas()
+    where, params = [], []
+    if mes:
+        where.append("mes_referencia = ?"); params.append(mes)
+    if sigla:
+        where.append("sigla = ?"); params.append(sigla)
+    if status:
+        where.append("status_final = ?"); params.append(status)
+
+    sql = "SELECT * FROM envios_divergencias"
+    if where:
+        sql += " WHERE " + " AND ".join(where)
+    sql += " ORDER BY mes_referencia DESC, data_envio ASC"
+
+    with _conn() as con:
+        rows = con.execute(sql, params).fetchall()
+
+    resultado = []
+    for r in rows:
+        d = dict(r)
+        # Desserializa por_tipo de JSON para dict
+        try:
+            d["por_tipo"] = json.loads(d["por_tipo"] or "{}")
+        except Exception:
+            d["por_tipo"] = {}
+        # Converte inteiros de volta para booleanos
+        d["respondeu"] = bool(d["respondeu"])
+        d["ajustado"]  = bool(d["ajustado"])
+        resultado.append(d)
+    return resultado
+
+
+def consultar_faltas(mes: str | None = None,
+                     sigla: str | None = None,
+                     status: str | None = None) -> list[dict]:
+    """Retorna lista de dicionários com os envios de faltas."""
+    criar_tabelas()
+    where, params = [], []
+    if mes:
+        where.append("mes_referencia = ?"); params.append(mes)
+    if sigla:
+        where.append("sigla = ?"); params.append(sigla)
+    if status:
+        where.append("status_final = ?"); params.append(status)
+
+    sql = "SELECT * FROM envios_faltas"
+    if where:
+        sql += " WHERE " + " AND ".join(where)
+    sql += " ORDER BY mes_referencia DESC, data_envio ASC"
+
+    with _conn() as con:
+        rows = con.execute(sql, params).fetchall()
+
+    resultado = []
+    for r in rows:
+        d = dict(r)
+        d["respondeu"] = bool(d["respondeu"])
+        resultado.append(d)
+    return resultado
+
+
+def meses_disponiveis(tipo: str = "divergencias") -> list[str]:
+    """Retorna lista de meses com dados gravados, do mais recente ao mais antigo."""
+    criar_tabelas()
+    tabela = "envios_divergencias" if tipo == "divergencias" else "envios_faltas"
+    with _conn() as con:
+        rows = con.execute(
+            f"SELECT DISTINCT mes_referencia FROM {tabela} ORDER BY mes_referencia DESC"
+        ).fetchall()
+    return [r["mes_referencia"] for r in rows]
+
+
+def consultar_resumo_mensal(mes: str | None = None) -> list[dict]:
+    """Retorna o resumo mensal consolidado (divergências + faltas)."""
+    criar_tabelas()
+    sql = "SELECT * FROM resumo_mensal"
+    params = []
+    if mes:
+        sql += " WHERE mes_referencia = ?"
+        params.append(mes)
+    sql += " ORDER BY mes_referencia DESC, tipo ASC"
+
+    with _conn() as con:
+        rows = con.execute(sql, params).fetchall()
+    return [dict(r) for r in rows]
+
+
+# =============================================================================
+# 📋 GOVERNANÇA — FECHAMENTOS
+# =============================================================================
+
+def salvar_fechamento(dados: dict) -> int:
+    """
+    Registra um evento de fechamento no painel de governança.
+    Cada execução gera um novo registro (histórico completo de execuções).
+    Retorna o id do registro inserido.
+    """
+    criar_tabelas()
+    with _lock:
+        with _conn() as con:
+            cur = con.execute("""
+                INSERT INTO fechamentos
+                    (competencia, tipo, responsavel,
+                     data_inicio, data_conclusao, duracao_minutos,
+                     prazo_previsto, filiais_esperadas, filiais_processadas,
+                     total_ocorrencias, observacoes)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?)
+            """, (
+                dados.get("competencia", ""),
+                dados.get("tipo", ""),
+                dados.get("responsavel") or "",
+                dados.get("data_inicio"),
+                dados.get("data_conclusao"),
+                dados.get("duracao_minutos"),
+                dados.get("prazo_previsto"),
+                int(dados.get("filiais_esperadas") or 0),
+                int(dados.get("filiais_processadas") or 0),
+                int(dados.get("total_ocorrencias") or 0),
+                dados.get("observacoes") or "",
+            ))
+            return cur.lastrowid or 0
+
+
+def consultar_fechamentos(competencia: str | None = None,
+                           tipo: str | None = None) -> list[dict]:
+    """Retorna histórico de fechamentos, do mais recente ao mais antigo."""
+    criar_tabelas()
+    where, params = [], []
+    if competencia:
+        where.append("competencia = ?"); params.append(competencia)
+    if tipo:
+        where.append("tipo = ?"); params.append(tipo)
+    sql = "SELECT * FROM fechamentos"
+    if where:
+        sql += " WHERE " + " AND ".join(where)
+    sql += " ORDER BY gravado_em DESC"
+    with _conn() as con:
+        rows = con.execute(sql, params).fetchall()
+    return [dict(r) for r in rows]
+
+
+# =============================================================================
+# 📈 HISTÓRICO DE INDICADORES
+# =============================================================================
+
+def registrar_historico_indicadores(
+    competencia: str,
+    tipo: str,
+    prazo_previsto: str | None = None,
+    data_fechamento: str | None = None,
+) -> bool:
+    """
+    Calcula automaticamente os indicadores da competência/tipo
+    a partir dos dados já gravados e faz UPSERT em historico_indicadores.
+    Pode ser chamado múltiplas vezes — sempre reflete o estado atual do banco.
+    """
+    criar_tabelas()
+    with _lock:
+        with _conn() as con:
+            if tipo == "divergencias":
+                row = con.execute("""
+                    SELECT
+                        COUNT(*)                                             AS total_envios,
+                        COALESCE(SUM(qtd_divergencias), 0)                  AS total_ocorrencias,
+                        COALESCE(AVG(CAST(qtd_divergencias AS REAL)), 0)    AS media_ocorrencias,
+                        SUM(CASE WHEN respondeu  = 1 THEN 1 ELSE 0 END)     AS responderam,
+                        SUM(CASE WHEN ajustado   = 1 THEN 1 ELSE 0 END)     AS ajustadas,
+                        SUM(CASE WHEN status_final = 'Concluído' THEN 1 ELSE 0 END) AS concluidas,
+                        COALESCE(SUM(tentativas), 0)                        AS total_tentativas,
+                        SUM(CASE WHEN tentativas > 1 THEN 1 ELSE 0 END)     AS retrabalho
+                    FROM envios_divergencias
+                    WHERE mes_referencia = ?
+                """, (competencia,)).fetchone()
+            else:
+                row = con.execute("""
+                    SELECT
+                        COUNT(*)                                             AS total_envios,
+                        COALESCE(SUM(total_faltas), 0)                      AS total_ocorrencias,
+                        COALESCE(AVG(CAST(total_faltas AS REAL)), 0)         AS media_ocorrencias,
+                        SUM(CASE WHEN respondeu  = 1 THEN 1 ELSE 0 END)     AS responderam,
+                        0                                                    AS ajustadas,
+                        SUM(CASE WHEN status_final = 'Concluído' THEN 1 ELSE 0 END) AS concluidas,
+                        COALESCE(SUM(tentativas), 0)                        AS total_tentativas,
+                        SUM(CASE WHEN tentativas > 1 THEN 1 ELSE 0 END)     AS retrabalho
+                    FROM envios_faltas
+                    WHERE mes_referencia = ?
+                """, (competencia,)).fetchone()
+
+            if not row or not row["total_envios"]:
+                return False
+
+            total = row["total_envios"]
+            taxa_resposta  = round(row["responderam"] / total * 100, 1) if total else 0.0
+            taxa_resolucao = round(row["concluidas"]  / total * 100, 1) if total else 0.0
+
+            dias_atraso  = None
+            dentro_prazo = None
+            if prazo_previsto and data_fechamento:
+                try:
+                    d_prazo = datetime.strptime(prazo_previsto[:10], "%Y-%m-%d")
+                    d_fech  = datetime.strptime(data_fechamento[:10], "%Y-%m-%d")
+                    dias_atraso  = (d_fech - d_prazo).days  # negativo = antecipado
+                    dentro_prazo = 1 if dias_atraso <= 0 else 0
+                except Exception:
+                    pass
+
+            con.execute("""
+                INSERT INTO historico_indicadores
+                    (competencia, tipo,
+                     total_envios, total_ocorrencias, media_ocorrencias_filial,
+                     filiais_responderam, filiais_ajustadas, filiais_concluidas,
+                     taxa_resposta, taxa_resolucao,
+                     total_tentativas, filiais_retrabalho,
+                     prazo_previsto, data_fechamento, dias_atraso, dentro_prazo)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                ON CONFLICT(competencia, tipo) DO UPDATE SET
+                    total_envios             = excluded.total_envios,
+                    total_ocorrencias        = excluded.total_ocorrencias,
+                    media_ocorrencias_filial = excluded.media_ocorrencias_filial,
+                    filiais_responderam      = excluded.filiais_responderam,
+                    filiais_ajustadas        = excluded.filiais_ajustadas,
+                    filiais_concluidas       = excluded.filiais_concluidas,
+                    taxa_resposta            = excluded.taxa_resposta,
+                    taxa_resolucao           = excluded.taxa_resolucao,
+                    total_tentativas         = excluded.total_tentativas,
+                    filiais_retrabalho       = excluded.filiais_retrabalho,
+                    prazo_previsto  = COALESCE(excluded.prazo_previsto,  historico_indicadores.prazo_previsto),
+                    data_fechamento = COALESCE(excluded.data_fechamento, historico_indicadores.data_fechamento),
+                    dias_atraso     = COALESCE(excluded.dias_atraso,     historico_indicadores.dias_atraso),
+                    dentro_prazo    = COALESCE(excluded.dentro_prazo,    historico_indicadores.dentro_prazo),
+                    gravado_em      = strftime('%Y-%m-%d %H:%M', 'now', 'localtime')
+            """, (
+                competencia, tipo,
+                row["total_envios"],
+                row["total_ocorrencias"],
+                round(float(row["media_ocorrencias"] or 0), 1),
+                row["responderam"],
+                row["ajustadas"],
+                row["concluidas"],
+                taxa_resposta,
+                taxa_resolucao,
+                row["total_tentativas"],
+                row["retrabalho"],
+                prazo_previsto,
+                data_fechamento,
+                dias_atraso,
+                dentro_prazo,
+            ))
+            return True
+
+
+def consultar_historico_indicadores(competencia: str | None = None,
+                                     tipo: str | None = None) -> list[dict]:
+    """Retorna indicadores históricos, do mais recente ao mais antigo."""
+    criar_tabelas()
+    where, params = [], []
+    if competencia:
+        where.append("competencia = ?"); params.append(competencia)
+    if tipo:
+        where.append("tipo = ?"); params.append(tipo)
+    sql = "SELECT * FROM historico_indicadores"
+    if where:
+        sql += " WHERE " + " AND ".join(where)
+    sql += " ORDER BY competencia DESC, tipo ASC"
+    with _conn() as con:
+        rows = con.execute(sql, params).fetchall()
+    return [dict(r) for r in rows]
+
+
+def recalcular_historico_todos() -> dict:
+    """
+    Reconstrói historico_indicadores para TODOS os períodos já existentes
+    em envios_divergencias e envios_faltas.
+
+    Útil para backfill quando as tabelas foram criadas após os primeiros envios.
+    Retorna {'divergencias': N, 'faltas': N} com quantos períodos foram processados.
+    """
+    criar_tabelas()
+    resultado = {"divergencias": 0, "faltas": 0}
+
+    with _conn() as con:
+        meses_div = [r[0] for r in con.execute(
+            "SELECT DISTINCT mes_referencia FROM envios_divergencias ORDER BY mes_referencia"
+        ).fetchall()]
+        meses_fal = [r[0] for r in con.execute(
+            "SELECT DISTINCT mes_referencia FROM envios_faltas ORDER BY mes_referencia"
+        ).fetchall()]
+
+    for mes in meses_div:
+        try:
+            registrar_historico_indicadores(mes, "divergencias")
+            resultado["divergencias"] += 1
+        except Exception:
+            pass
+
+    for mes in meses_fal:
+        try:
+            registrar_historico_indicadores(mes, "faltas")
+            resultado["faltas"] += 1
+        except Exception:
+            pass
+
+    return resultado
+
+
+# =============================================================================
+# 🏁 HISTÓRICO DE FECHAMENTOS DE PONTO
+# =============================================================================
+
+def _prazo_fechamento_competencia(competencia: str) -> str:
+    """Retorna o prazo de fechamento: dia 21 do mesmo mês da competência.
+    Ciclo: 12 do mês anterior → 11 do mês atual. Tratamento: dia 12 → prazo dia 21 (mesmo mês).
+    Ex.: competência Jun/2026 → ciclo 12/Mai–11/Jun → prazo 2026-06-21.
+    """
+    try:
+        ano, mes = int(competencia[:4]), int(competencia[5:7])
+        return f"{ano:04d}-{mes:02d}-21"
+    except Exception:
+        return ""
+
+
+def _periodo_ciclo_competencia(competencia: str) -> tuple[str, str]:
+    """Retorna (data_inicio_periodo, data_fim_periodo) do ciclo de ponto.
+    O período vai do dia 12 do mês anterior ao dia 11 do mês da competência.
+    Ex.: '2026-06' → ('2026-05-12', '2026-06-11')
+    """
+    try:
+        ano, mes = int(competencia[:4]), int(competencia[5:7])
+        if mes == 1:
+            mes_ant, ano_ant = 12, ano - 1
+        else:
+            mes_ant, ano_ant = mes - 1, ano
+        return f"{ano_ant:04d}-{mes_ant:02d}-12", f"{ano:04d}-{mes:02d}-11"
+    except Exception:
+        return "", ""
+
+
+def calcular_fechamento_competencia(competencia: str) -> dict:
+    """
+    Calcula dados brutos de fechamento de uma competência a partir do banco.
+    Retorna dict pronto para salvar_historico_fechamento().
+    Não inclui campos manuais (status, responsavel, data_fechamento, observacoes).
+    """
+    criar_tabelas()
+    data_inicio = f"{competencia}-12"
+    prazo = _prazo_fechamento_competencia(competencia)
+    periodo_ini, periodo_fim = _periodo_ciclo_competencia(competencia)
+
+    with _conn() as con:
+        r_div = con.execute("""
+            SELECT
+                COALESCE(SUM(qtd_divergencias), 0)                              AS total_div,
+                SUM(CASE WHEN status_final = 'Aguardando Resposta' THEN 1 ELSE 0 END) AS pend_div
+            FROM envios_divergencias WHERE mes_referencia = ?
+        """, (competencia,)).fetchone()
+
+        r_fal = con.execute("""
+            SELECT
+                COALESCE(SUM(total_faltas), 0)                                  AS total_fal,
+                SUM(CASE WHEN status_final = 'Aguardando Resposta' THEN 1 ELSE 0 END) AS pend_fal
+            FROM envios_faltas WHERE mes_referencia = ?
+        """, (competencia,)).fetchone()
+
+        r_fil = con.execute("""
+            SELECT COUNT(*) AS total FROM (
+                SELECT sigla FROM envios_divergencias WHERE mes_referencia = ?
+                UNION
+                SELECT sigla FROM envios_faltas       WHERE mes_referencia = ?
+            )
+        """, (competencia, competencia)).fetchone()
+
+    total_div  = int((r_div["total_div"]  if r_div else None) or 0)
+    total_fal  = int((r_fal["total_fal"]  if r_fal else None) or 0)
+    total_fil  = int((r_fil["total"]      if r_fil else None) or 0)
+    pend_div   = int((r_div["pend_div"]   if r_div else None) or 0)
+    pend_fal   = int((r_fal["pend_fal"]   if r_fal else None) or 0)
+
+    return {
+        "competencia":              competencia,
+        "data_inicio_periodo":      periodo_ini,
+        "data_fim_periodo":         periodo_fim,
+        "data_inicio_tratamento":   data_inicio,
+        "prazo_previsto":           prazo,
+        "total_divergencias":       total_div,
+        "total_faltas":             total_fal,
+        "total_filiais":            total_fil,
+        "pendencias_remanescentes": pend_div + pend_fal,
+    }
+
+
+def salvar_historico_fechamento(dados: dict, apenas_sync: bool = False) -> bool:
+    """
+    UPSERT em historico_fechamentos_ponto.
+
+    apenas_sync=True  → modo automático: atualiza só campos calculados (totais,
+                         pendências, prazo). Nunca sobrescreve status, responsavel,
+                         data_fechamento, observacoes ou dias_para_fechamento.
+                         Novos registros recebem status='Aberto'.
+
+    apenas_sync=False → modo manual (formulário): UPSERT completo. Campos manuais
+                         com valor None preservam o existente via COALESCE.
+
+    Retorna True se gravou com sucesso.
+    """
+    criar_tabelas()
+    competencia = dados.get("competencia", "")
+    if not competencia:
+        return False
+
+    with _lock:
+        with _conn() as con:
+            if apenas_sync:
+                # Insere registro mínimo (status='Aberto') ou atualiza só campos calculados
+                con.execute("""
+                    INSERT INTO historico_fechamentos_ponto
+                        (competencia, data_inicio_periodo, data_fim_periodo,
+                         data_inicio_tratamento, prazo_previsto,
+                         total_divergencias, total_faltas, total_filiais,
+                         pendencias_remanescentes, status)
+                    VALUES (?,?,?,?,?,?,?,?,?,'Aberto')
+                    ON CONFLICT(competencia) DO UPDATE SET
+                        data_inicio_periodo      = excluded.data_inicio_periodo,
+                        data_fim_periodo         = excluded.data_fim_periodo,
+                        data_inicio_tratamento   = excluded.data_inicio_tratamento,
+                        prazo_previsto           = excluded.prazo_previsto,
+                        total_divergencias       = excluded.total_divergencias,
+                        total_faltas             = excluded.total_faltas,
+                        total_filiais            = excluded.total_filiais,
+                        pendencias_remanescentes = excluded.pendencias_remanescentes,
+                        atualizado_em            = strftime('%Y-%m-%d %H:%M', 'now', 'localtime')
+                """, (
+                    competencia,
+                    dados.get("data_inicio_periodo"),
+                    dados.get("data_fim_periodo"),
+                    dados.get("data_inicio_tratamento"),
+                    dados.get("prazo_previsto"),
+                    int(dados.get("total_divergencias") or 0),
+                    int(dados.get("total_faltas") or 0),
+                    int(dados.get("total_filiais") or 0),
+                    int(dados.get("pendencias_remanescentes") or 0),
+                ))
+            else:
+                # Calcula dias_para_fechamento quando ambas as datas estiverem disponíveis
+                dias = dados.get("dias_para_fechamento")
+                if dias is None:
+                    d_ini = dados.get("data_inicio_tratamento")
+                    d_fec = dados.get("data_fechamento")
+                    if d_ini and d_fec:
+                        try:
+                            dias = max(0, (
+                                datetime.strptime(d_fec[:10], "%Y-%m-%d") -
+                                datetime.strptime(d_ini[:10], "%Y-%m-%d")
+                            ).days)
+                        except Exception:
+                            pass
+
+                # UPSERT completo: campos manuais com None preservam valor existente via COALESCE
+                con.execute("""
+                    INSERT INTO historico_fechamentos_ponto
+                        (competencia, data_inicio_periodo, data_fim_periodo,
+                         data_inicio_tratamento, prazo_previsto,
+                         total_divergencias, total_faltas, total_filiais,
+                         pendencias_remanescentes, dias_para_fechamento,
+                         responsavel, data_fechamento, status, observacoes)
+                    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                    ON CONFLICT(competencia) DO UPDATE SET
+                        data_inicio_periodo      = excluded.data_inicio_periodo,
+                        data_fim_periodo         = excluded.data_fim_periodo,
+                        data_inicio_tratamento   = excluded.data_inicio_tratamento,
+                        prazo_previsto           = excluded.prazo_previsto,
+                        total_divergencias       = excluded.total_divergencias,
+                        total_faltas             = excluded.total_faltas,
+                        total_filiais            = excluded.total_filiais,
+                        pendencias_remanescentes = excluded.pendencias_remanescentes,
+                        dias_para_fechamento     = COALESCE(excluded.dias_para_fechamento,
+                                                            historico_fechamentos_ponto.dias_para_fechamento),
+                        responsavel     = COALESCE(excluded.responsavel,
+                                                   historico_fechamentos_ponto.responsavel),
+                        data_fechamento = COALESCE(excluded.data_fechamento,
+                                                   historico_fechamentos_ponto.data_fechamento),
+                        status          = COALESCE(excluded.status,
+                                                   historico_fechamentos_ponto.status),
+                        observacoes     = COALESCE(excluded.observacoes,
+                                                   historico_fechamentos_ponto.observacoes),
+                        atualizado_em   = strftime('%Y-%m-%d %H:%M', 'now', 'localtime')
+                """, (
+                    competencia,
+                    dados.get("data_inicio_periodo"),
+                    dados.get("data_fim_periodo"),
+                    dados.get("data_inicio_tratamento"),
+                    dados.get("prazo_previsto"),
+                    int(dados.get("total_divergencias") or 0),
+                    int(dados.get("total_faltas") or 0),
+                    int(dados.get("total_filiais") or 0),
+                    int(dados.get("pendencias_remanescentes") or 0),
+                    dias,
+                    dados.get("responsavel") or None,
+                    dados.get("data_fechamento") or None,
+                    dados.get("status") or None,
+                    dados.get("observacoes") or None,
+                ))
+        return True
+
+
+def consultar_historico_fechamentos(competencia: str | None = None) -> list[dict]:
+    """Retorna histórico de fechamentos por competência, do mais recente ao mais antigo."""
+    criar_tabelas()
+    sql = "SELECT * FROM historico_fechamentos_ponto"
+    params = []
+    if competencia:
+        sql += " WHERE competencia = ?"
+        params.append(competencia)
+    sql += " ORDER BY competencia DESC"
+    with _conn() as con:
+        rows = con.execute(sql, params).fetchall()
+    return [dict(r) for r in rows]
+
+
+def recalcular_todos_fechamentos() -> dict:
+    """
+    Reconstrói historico_fechamentos_ponto para todas as competências existentes.
+    Preserva campos manuais (responsavel, data_fechamento, observacoes, status)
+    via COALESCE no UPSERT — nunca sobrescreve com None.
+    Retorna {'processados': N}.
+    """
+    criar_tabelas()
+
+    with _conn() as con:
+        meses_div = [r[0] for r in con.execute(
+            "SELECT DISTINCT mes_referencia FROM envios_divergencias ORDER BY mes_referencia"
+        ).fetchall()]
+        meses_fal = [r[0] for r in con.execute(
+            "SELECT DISTINCT mes_referencia FROM envios_faltas ORDER BY mes_referencia"
+        ).fetchall()]
+
+    competencias = sorted(set(meses_div) | set(meses_fal))
+    processados = 0
+
+    for comp in competencias:
+        try:
+            dados = calcular_fechamento_competencia(comp)
+            salvar_historico_fechamento(dados, apenas_sync=True)
+            processados += 1
+        except Exception:
+            pass
+
+    return {"processados": processados}
+
+
+# =============================================================================
+# 📊 RESUMO MENSAL AUTOMÁTICO
+# =============================================================================
+
+def _atualizar_resumo_mensal(con: sqlite3.Connection, mes: str, tipo: str):
+    """
+    Recalcula e grava o resumo_mensal para o mês/tipo informado.
+    Chamado internamente após cada salvar/atualizar.
+    """
+    tabela = "envios_divergencias" if tipo == "divergencias" else "envios_faltas"
+    col_oc = "qtd_divergencias"    if tipo == "divergencias" else "total_faltas"
+
+    row = con.execute(f"""
+        SELECT
+            COUNT(*)                        AS total_filiais,
+            COALESCE(SUM({col_oc}), 0)      AS total_ocorrencias,
+            SUM(CASE WHEN respondeu = 1 THEN 1 ELSE 0 END) AS responderam,
+            SUM(CASE WHEN status_final = 'Aguardando Resposta' THEN 1 ELSE 0 END) AS pendentes,
+            SUM(CASE WHEN status_final = 'Concluído' THEN 1 ELSE 0 END) AS concluidas
+        FROM {tabela}
+        WHERE mes_referencia = ?
+    """, (mes,)).fetchone()
+
+    if not row:
+        return
+
+    con.execute("""
+        INSERT INTO resumo_mensal
+            (mes_referencia, tipo, total_filiais, total_ocorrencias,
+             filiais_responderam, filiais_pendentes, filiais_concluidas, gerado_em)
+        VALUES (?, ?, ?, ?, ?, ?, ?, strftime('%Y-%m-%d %H:%M', 'now', 'localtime'))
+        ON CONFLICT(mes_referencia, tipo) DO UPDATE SET
+            total_filiais       = excluded.total_filiais,
+            total_ocorrencias   = excluded.total_ocorrencias,
+            filiais_responderam = excluded.filiais_responderam,
+            filiais_pendentes   = excluded.filiais_pendentes,
+            filiais_concluidas  = excluded.filiais_concluidas,
+            gerado_em           = excluded.gerado_em
+    """, (mes, tipo,
+          row["total_filiais"], row["total_ocorrencias"],
+          row["responderam"], row["pendentes"], row["concluidas"]))
+
+
+# =============================================================================
+# 🔁 MIGRAÇÃO DO JSON
+# =============================================================================
+
+def migrar_json(caminho_json: str) -> dict:
+    """
+    Migra os dados de historico_envios.json para o banco SQLite.
+    Retorna dict com contagem de registros migrados por tipo.
+    """
+    if not os.path.exists(caminho_json):
+        return {"erro": f"Arquivo não encontrado: {caminho_json}"}
+
+    with open(caminho_json, "r", encoding="utf-8") as f:
+        dados = json.load(f)
+
+    divergencias = [d for d in dados if d.get("tipo_envio", "semanal") in ("semanal", "divergencias")]
+    faltas       = [d for d in dados if d.get("tipo_envio") == "faltas"]
+
+    # Normaliza campo para o banco
+    for d in divergencias:
+        d["tipo_envio"] = "divergencias"
+
+    qtd_div = salvar_divergencias(divergencias) if divergencias else 0
+    qtd_fal = salvar_faltas(faltas)             if faltas       else 0
+
+    return {
+        "divergencias_migradas": qtd_div,
+        "faltas_migradas":       qtd_fal,
+        "total":                 qtd_div + qtd_fal,
+    }
+
+
+# =============================================================================
+# 🛠️  HELPERS
+# =============================================================================
+
+def _extrair_mes(data_str: str) -> str:
+    """Extrai 'AAAA-MM' de uma string de data. Ex: '2026-06-02 15:20' → '2026-06'"""
+    if data_str and len(data_str) >= 7:
+        return data_str[:7]
+    return datetime.now().strftime("%Y-%m")
+
+
+def info_banco() -> dict:
+    """Retorna informações sobre o banco: caminho, tamanho, contagem por tabela."""
+    criar_tabelas()
+    info = {"caminho": DB_PATH, "tamanho_kb": 0, "tabelas": {}}
+
+    if os.path.exists(DB_PATH):
+        info["tamanho_kb"] = round(os.path.getsize(DB_PATH) / 1024, 1)
+
+    with _conn() as con:
+        for tabela in ("envios_divergencias", "envios_faltas", "resumo_mensal",
+                       "fechamentos", "historico_indicadores",
+                       "historico_fechamentos_ponto"):
+            row = con.execute(f"SELECT COUNT(*) AS n FROM {tabela}").fetchone()
+            info["tabelas"][tabela] = row["n"]
+
+    return info
+
+
+
+# =============================================================================
+# 💾 BACKUP AUTOMÁTICO
+# =============================================================================
+
+BACKUP_DIR      = os.path.join(os.path.dirname(DB_PATH), "backups")
+BACKUP_RETENCAO = 30   # dias — backups mais antigos são removidos automaticamente
+
+
+def fazer_backup(forcar: bool = False) -> str | None:
+    """
+    Copia o banco para Data/backups/gestao_ponto_AAAA-MM-DD.db.
+    Por padrão só faz um backup por dia (ignora se já existir).
+    Com forcar=True cria mesmo que já exista (sobrescreve).
+    Retorna o caminho do arquivo de backup ou None se não foi necessário.
+    """
+    if not os.path.exists(DB_PATH):
+        return None
+
+    os.makedirs(BACKUP_DIR, exist_ok=True)
+    nome_backup = f"gestao_ponto_{datetime.now().strftime('%Y-%m-%d')}.db"
+    caminho_backup = os.path.join(BACKUP_DIR, nome_backup)
+
+    if not forcar and os.path.exists(caminho_backup):
+        return None   # já foi feito hoje
+
+    # Usa a API do SQLite para backup seguro (não copia arquivo aberto)
+    try:
+        src = sqlite3.connect(DB_PATH)
+        dst = sqlite3.connect(caminho_backup)
+        src.backup(dst)
+        src.close()
+        dst.close()
+        _limpar_backups_antigos()
+        return caminho_backup
+    except Exception as e:
+        # Fallback: cópia simples
+        try:
+            shutil.copy2(DB_PATH, caminho_backup)
+            _limpar_backups_antigos()
+            return caminho_backup
+        except Exception as e2:
+            registrar_log(f"Erro no backup: {e} / {e2}")
+            return None
+
+
+def _limpar_backups_antigos():
+    """Remove backups com mais de BACKUP_RETENCAO dias."""
+    if not os.path.isdir(BACKUP_DIR):
+        return
+    limite = datetime.now() - timedelta(days=BACKUP_RETENCAO)
+    for arq in os.listdir(BACKUP_DIR):
+        if not arq.startswith("gestao_ponto_") or not arq.endswith(".db"):
+            continue
+        caminho = os.path.join(BACKUP_DIR, arq)
+        try:
+            data_mod = datetime.fromtimestamp(os.path.getmtime(caminho))
+            if data_mod < limite:
+                os.remove(caminho)
+        except Exception:
+            pass
+
+
+def listar_backups() -> list[dict]:
+    """Retorna lista de backups disponíveis com nome, tamanho e data."""
+    if not os.path.isdir(BACKUP_DIR):
+        return []
+    backups = []
+    for arq in sorted(os.listdir(BACKUP_DIR), reverse=True):
+        if not arq.startswith("gestao_ponto_") or not arq.endswith(".db"):
+            continue
+        caminho = os.path.join(BACKUP_DIR, arq)
+        backups.append({
+            "arquivo":   arq,
+            "caminho":   caminho,
+            "tamanho_kb": round(os.path.getsize(caminho) / 1024, 1),
+            "data":      datetime.fromtimestamp(os.path.getmtime(caminho)).strftime("%d/%m/%Y %H:%M"),
+        })
+    return backups
+
+
+def restaurar_backup(caminho_backup: str) -> bool:
+    """
+    Restaura um backup sobrescrevendo o banco atual.
+    Faz um backup do banco atual antes de restaurar (segurança).
+    """
+    if not os.path.exists(caminho_backup):
+        return False
+    try:
+        # Salva o estado atual antes de restaurar
+        fazer_backup(forcar=True)
+        src = sqlite3.connect(caminho_backup)
+        dst = sqlite3.connect(DB_PATH)
+        src.backup(dst)
+        src.close()
+        dst.close()
+        return True
+    except Exception as e:
+        registrar_log(f"Erro ao restaurar backup: {e}")
+        return False
+
+
+def registrar_log(mensagem: str):
+    """Log simples em arquivo — evita importar utils para não criar dependência circular."""
+    try:
+        log_dir = os.path.join(os.path.dirname(DB_PATH))
+        os.makedirs(log_dir, exist_ok=True)
+        log_path = os.path.join(log_dir, "db_manager.log")
+        with open(log_path, "a", encoding="utf-8") as f:
+            f.write(f"[{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] {mensagem}\n")
+    except Exception:
+        pass
+
+
+# =============================================================================
+# Instância global (importável como `from db_manager import DB`)
+# =============================================================================
+
+class _DB:
+    """Namespace para acesso limpo: DB.salvar_divergencias(...)"""
+    criar_tabelas            = staticmethod(criar_tabelas)
+    salvar_divergencias      = staticmethod(salvar_divergencias)
+    salvar_faltas            = staticmethod(salvar_faltas)
+    atualizar_status_divergencia = staticmethod(atualizar_status_divergencia)
+    atualizar_status_falta   = staticmethod(atualizar_status_falta)
+    consultar_divergencias   = staticmethod(consultar_divergencias)
+    consultar_faltas         = staticmethod(consultar_faltas)
+    meses_disponiveis        = staticmethod(meses_disponiveis)
+    consultar_resumo_mensal  = staticmethod(consultar_resumo_mensal)
+    # Governança — indicadores
+    salvar_fechamento               = staticmethod(salvar_fechamento)
+    consultar_fechamentos           = staticmethod(consultar_fechamentos)
+    registrar_historico_indicadores = staticmethod(registrar_historico_indicadores)
+    consultar_historico_indicadores = staticmethod(consultar_historico_indicadores)
+    recalcular_historico_todos      = staticmethod(recalcular_historico_todos)
+    # Auditoria — histórico de fechamentos de ponto
+    calcular_fechamento_competencia  = staticmethod(calcular_fechamento_competencia)
+    salvar_historico_fechamento      = staticmethod(salvar_historico_fechamento)
+    consultar_historico_fechamentos  = staticmethod(consultar_historico_fechamentos)
+    recalcular_todos_fechamentos     = staticmethod(recalcular_todos_fechamentos)
+    # Utilitários
+    migrar_json              = staticmethod(migrar_json)
+    info_banco               = staticmethod(info_banco)
+    fazer_backup             = staticmethod(fazer_backup)
+    listar_backups           = staticmethod(listar_backups)
+    restaurar_backup         = staticmethod(restaurar_backup)
+
+DB = _DB()
+
+
+# =============================================================================
+# ▶️  Execução direta — migra o JSON e exibe relatório
+# =============================================================================
+
+if __name__ == "__main__":
+    import sys
+
+    print("\n" + "=" * 60)
+    print("  🗄️  DB Manager — Castrillon Autopeças")
+    print("=" * 60)
+
+    # Detecta caminho do JSON automaticamente
+    json_path = os.path.join(_ROOT_DIR, "Data", "historico_envios.json")
+    if len(sys.argv) > 1:
+        json_path = sys.argv[1]
+
+    if os.path.exists(json_path):
+        print(f"\n  📂 Migrando: {json_path}")
+        resultado = migrar_json(json_path)
+        print(f"  ✅ Divergências migradas : {resultado.get('divergencias_migradas', 0)}")
+        print(f"  ✅ Faltas migradas       : {resultado.get('faltas_migradas', 0)}")
+        print(f"  ✅ Total                 : {resultado.get('total', 0)}")
+    else:
+        print(f"\n  ⚠️  JSON não encontrado em: {json_path}")
+        print("  Criando banco vazio...")
+        criar_tabelas()
+
+    info = info_banco()
+    print(f"\n  🗄️  Banco: {info['caminho']}")
+    print(f"  📦 Tamanho: {info['tamanho_kb']} KB")
+    for tab, qtd in info["tabelas"].items():
+        print(f"  📋 {tab:<28}: {qtd} registro(s)")
+
+    # Exibe resumo mensal gravado
+    resumos = consultar_resumo_mensal()
+    if resumos:
+        print(f"\n  📊 Resumo Mensal:")
+        print(f"  {'Mês':<10} {'Tipo':<15} {'Filiais':<9} {'Ocorrências':<13} {'Responderam':<13} {'Pendentes'}")
+        print("  " + "─" * 65)
+        for r in resumos:
+            print(
+                f"  {r['mes_referencia']:<10} {r['tipo']:<15} "
+                f"{r['total_filiais']:<9} {r['total_ocorrencias']:<13} "
+                f"{r['filiais_responderam']:<13} {r['filiais_pendentes']}"
+            )
+
+    print(f"\n  ✅ Concluído! Abra o DB Browser e aponte para:\n  {info['caminho']}\n")

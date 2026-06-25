@@ -1,0 +1,118 @@
+# =============================================================================
+#  .gitignore — gestao-ponto-automacao
+#  Gerado para: Castrillon Autopeças | By: LuCa$
+# =============================================================================
+
+# -----------------------------------------------------------------------------
+# 🔴 SEGURANÇA — NUNCA PUBLICAR (credenciais e configurações sensíveis)
+# -----------------------------------------------------------------------------
+.env
+.env.*
+!.env.example
+exemplo_env
+**/secrets.*
+config_local.py
+
+# -----------------------------------------------------------------------------
+# 🔴 BANCO DE DADOS — dados reais de funcionários
+# -----------------------------------------------------------------------------
+Data/*.db
+Data/*.db-shm
+Data/*.db-wal
+Data/*.sqlite
+Data/*.sqlite3
+Data/backups/
+*.db
+*.db-shm
+*.db-wal
+
+# -----------------------------------------------------------------------------
+# 🔴 DADOS CORPORATIVOS REAIS
+# -----------------------------------------------------------------------------
+Data/historico_envios.json
+Data/*.xlsx
+Data/*.xls
+Data/*.csv
+Data/*.json
+!Data/sample/
+!Data/.gitkeep
+
+# -----------------------------------------------------------------------------
+# 🟠 ARQUIVOS GERADOS EM TEMPO DE EXECUÇÃO
+# -----------------------------------------------------------------------------
+# Relatórios HTML gerados automaticamente
+Projeto/relatorio_*.html
+Projeto/relatorio_*.htm
+**/relatorio_*.html
+
+# Logs
+*.log
+*.txt
+Projeto/log_erros.txt
+logs/
+
+# Temporários do Word/Office
+~$*.docx
+~$*.xlsx
+~$*.pptx
+*.tmp
+
+# -----------------------------------------------------------------------------
+# 🟡 PYTHON
+# -----------------------------------------------------------------------------
+__pycache__/
+*.py[cod]
+*$py.class
+*.pyo
+.Python
+pip-log.txt
+pip-delete-this-directory.txt
+
+# Ambientes virtuais
+venv/
+.venv/
+env/
+.env/
+ENV/
+
+# Distribuição / empacotamento
+*.egg-info/
+dist/
+build/
+.eggs/
+*.egg
+MANIFEST
+
+# -----------------------------------------------------------------------------
+# 🟡 PYINSTALLER
+# -----------------------------------------------------------------------------
+dist/
+build/
+*.spec
+*.exe
+
+# -----------------------------------------------------------------------------
+# 🟡 FERRAMENTAS DE DESENVOLVIMENTO
+# -----------------------------------------------------------------------------
+# VS Code (settings locais — paths absolutos da sua máquina)
+.vscode/
+!.vscode/extensions.json
+
+# PyRight / type checkers
+pyrightconfig.json
+.mypy_cache/
+.dmypy.json
+
+# Pytest
+.pytest_cache/
+htmlcov/
+.coverage
+coverage.xml
+
+# -----------------------------------------------------------------------------
+# 🟡 SISTEMA OPERACIONAL
+# -----------------------------------------------------------------------------
+.DS_Store
+Thumbs.db
+desktop.ini
+ehthumbs.db
