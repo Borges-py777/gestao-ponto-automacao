@@ -28,7 +28,6 @@ envia automaticamente por e-mail aos gestores responsáveis de cada unidade.
 - 🗓️ **Relatório de Faltas** — apura e comunica ausências por filial e período
 - 🗄️ **Banco de dados SQLite** como fonte única de verdade (substituiu JSON)
 - 🖥️ **Dashboard interativo** com Streamlit — KPIs, filtros por filial e período, abas por módulo
-- 📁 **Exportação para Power BI** via script dedicado
 - 🔄 **Backup automático** diário do banco de dados
 - ⚡ **Modo headless** para agendamento via Task Scheduler / cron (`--auto-semanal`, `--auto-faltas`)
 - 📦 **Empacotamento em `.exe`** via PyInstaller para distribuição sem Python instalado
@@ -62,7 +61,6 @@ gestao-ponto-automacao/
 │
 ├── Data/                          # Camada de dados (não versionada)
 │   ├── .gitkeep                   # Mantém a pasta no repositório
-│   ├── exportar_powerbi.py        # Script de exportação para Power BI
 │   └── sample/                    # Dados fictícios para demonstração
 │       └── gestao_ponto_sample.db
 │
@@ -76,9 +74,6 @@ gestao-ponto-automacao/
 ├── Utils/                         # Utilitários compartilhados
 │   ├── db_manager.py              # CRUD e queries no banco SQLite
 │   └── utils.py                   # Funções auxiliares (datas, formatação)
-│
-├── scripts/                       # Scripts de suporte ao desenvolvimento
-│   └── gerar_dados_ficticios.py   # Popula o banco de demo com dados fake
 │
 ├── .env.example                   # Modelo de configuração (sem valores reais)
 ├── .gitignore                     # Proteção de arquivos sensíveis
