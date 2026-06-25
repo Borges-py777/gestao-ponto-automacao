@@ -1,4 +1,4 @@
-"""
+﻿"""
 dashboard_demo_bi.py
 ────────────────────────────────────────────────────────────────────────────
 Dashboard BI — dados reais do banco SQLite (gestao_ponto.db).
@@ -28,7 +28,7 @@ _ROOT_DIR  = os.path.dirname(_DASH_DIR)
 sys.path.insert(0, os.path.join(_ROOT_DIR, "Utils"))
 
 st.set_page_config(
-    page_title="DP — Dashboard BI | Castrillon",
+    page_title="DP — Dashboard BI",
     page_icon="📊",
     layout="wide",
     initial_sidebar_state="expanded",
@@ -264,7 +264,7 @@ body{{background:{C['bg_page']};overflow:hidden;-webkit-font-smoothing:antialias
     <div class="div"></div>
     <div class="title">
       <div class="main">Dashboard BI — Gestão de DP</div>
-      <div class="sub">Castrillon Autopeças · Divergências · Faltas · Executivo</div>
+      <div class="sub">Sistema DP · Divergências · Faltas · Executivo</div>
     </div>
   </div>
   <div class="right">
@@ -1358,6 +1358,6 @@ with tab_exec:
 st.markdown(
     f'<div style="text-align:center;padding:28px 0 12px;border-top:1px solid {C["border"]};margin-top:24px;">'
     f'<span style="font-size:.72rem;color:{C["txt3"]};">'
-    f'Castrillon Autopeças · Dashboard BI · Gestão de DP'
+    f'Dashboard BI · Gestão de DP'
     f'</span></div>', unsafe_allow_html=True,
 )

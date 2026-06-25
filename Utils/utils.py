@@ -1,8 +1,8 @@
-"""
+﻿"""
 utils.py
 ─────────────────────────────────────────────────────────────────────────────
 Funções compartilhadas entre envio_semanal.py e envio_trimestral.py
-Castrillon Autopeças  |  By: LuCa$
+By: LuCa$
 ─────────────────────────────────────────────────────────────────────────────
 Melhorias aplicadas:
   • Credenciais via variáveis de ambiente (.env) — senha removida do código
@@ -84,7 +84,7 @@ REMETENTE = os.getenv("SMTP_REMETENTE", "")
 SENHA = os.getenv("SMTP_SENHA", "")           # NUNCA coloque a senha aqui
 SMTP_HOST = os.getenv("SMTP_HOST",    "smtp.gmail.com")
 SMTP_PORT = int(os.getenv("SMTP_PORT", "465"))
-NOME_EMPRESA = os.getenv("NOME_EMPRESA", "Castrillon")
+NOME_EMPRESA = os.getenv("NOME_EMPRESA", "")
 
 HISTORICO_PATH = os.path.join(ROOT_DIR, "Data",   "historico_envios.json")
 LOG_PATH = os.path.join(ROOT_DIR, "Projeto", "log_erros.txt")
@@ -134,7 +134,7 @@ def logo_para_base64(caminho: str = CAMINHO_LOGO) -> str | None:
 
 def carregar_logo_b64() -> str:
     nomes = ["logo.png", "Logo.png", "LOGO.png",
-             "logo_castrillon.png", "castrillon_logo.png"]
+             "logo_empresa.png", "empresa_logo.png"]
     for nome in nomes:
         caminho = os.path.join(ROOT_DIR, "Assets", nome)
         if os.path.isfile(caminho):
@@ -270,7 +270,7 @@ def listar_arquivos_pasta(pasta: str) -> list:
 def _corpo_html(corpo_plain: str, assunto: str, logo_cid: str | None = None) -> str:
     """
     Converte corpo texto puro em HTML simples estilizado.
-    logo_cid: Content-ID da logo anexada via MIME (ex: 'logo_castrillon').
+    logo_cid: Content-ID da logo anexada via MIME (ex: 'logo_empresa').
               Se fornecido, usa cid: no src — compatível com todos os clientes de e-mail.
               Se None, exibe apenas o nome da empresa em texto.
     """
@@ -330,7 +330,7 @@ def enviar_email(
 
     # ── Logo via CID (inline attachment) ────────────────────────────────────
     # Lê o arquivo de imagem diretamente; não usa base64 inline no src.
-    LOGO_CID = "logo_castrillon"
+    LOGO_CID = "logo_empresa"
     logo_dados = None
     logo_mime = "image/png"
     locais_logo = [

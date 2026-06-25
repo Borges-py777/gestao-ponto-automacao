@@ -1,4 +1,4 @@
-"""
+﻿"""
 demo_dados.py
 ─────────────────────────────────────────────────────────────────────────────
 Insere / remove dados fictícios no banco REAL (gestao_ponto.db) para
@@ -11,7 +11,7 @@ Uso:
     python Scripts/demo_dados.py            → insere dados demo
     python Scripts/demo_dados.py --limpar   → remove dados demo
 ─────────────────────────────────────────────────────────────────────────────
-Castrillon Autopeças  |  By: LuCa$
+By: LuCa$
 ─────────────────────────────────────────────────────────────────────────────
 """
 
@@ -383,7 +383,7 @@ if __name__ == "__main__":
 
     _linha()
     print("  Demo Dados  --  gestao_ponto.db")
-    print(f"  {'Remocao' if LIMPAR else 'Insercao'} de dados ficticios  |  Castrillon")
+    print(f"  {'Remocao' if LIMPAR else 'Insercao'} de dados ficticios")
     _linha()
 
     os.makedirs(os.path.dirname(DB_PATH), exist_ok=True)

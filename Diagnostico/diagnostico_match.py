@@ -1,4 +1,4 @@
-"""
+﻿"""
 diagnostico_match.py
 ─────────────────────────────────────────────────────────────────────────────
 Script de diagnóstico: cruza os arquivos Excel de uma pasta com o arquivo
@@ -15,7 +15,7 @@ Saída:
   • CSV de auditoria salvo em Projeto/
   • Relatório HTML aberto automaticamente no navegador
 
-Castrillon Autopeças  |  By: LuCa$
+By: LuCa$
 ─────────────────────────────────────────────────────────────────────────────
 """
 
@@ -489,7 +489,7 @@ def _gerar_html(resultados, mapeamento, siglas_so_mapeamento, caminho_html):
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>Auditoria de Match — Castrillon</title>
+  <title>Auditoria de Match</title>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
   <style>
     *{{margin:0;padding:0;box-sizing:border-box;}}
@@ -519,7 +519,7 @@ def _gerar_html(resultados, mapeamento, siglas_so_mapeamento, caminho_html):
 
   <div class="card">
     <h1>🔍 Auditoria de Match — Arquivos Excel × E-mails</h1>
-    <p style="color:#64748b;margin-top:4px;">📅 {ts} &nbsp;·&nbsp; Castrillon Autopeças &nbsp;·&nbsp; By: LuCa$</p>
+    <p style="color:#64748b;margin-top:4px;">📅 {ts} &nbsp;·&nbsp; By: LuCa$</p>
   </div>
 
   <div class="card stats">
@@ -553,7 +553,7 @@ def _gerar_html(resultados, mapeamento, siglas_so_mapeamento, caminho_html):
 
   {bloco_so_map}
 
-  <div class="footer">Castrillon Autopeças &nbsp;·&nbsp; Diagnóstico de Match &nbsp;·&nbsp; By: LuCa$</div>
+  <div class="footer">Diagnóstico de Match &nbsp;·&nbsp; By: LuCa$</div>
 </div>
 </body>
 </html>"""

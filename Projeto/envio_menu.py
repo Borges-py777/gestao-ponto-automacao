@@ -1,11 +1,11 @@
-"""
+﻿"""
 envio_menu.pyq
 ─────────────────────────────────────────────────────────────────────────────
 Ponto de entrada do sistema. Menu principal limpo e organizado.
 Execute: python envio_menu.py
          python envio_menu.py --auto-semanal       ← envio headless (agendável)
          python envio_menu.py --auto-faltas         ← envio headless (agendável)
-Castrillon Autopeças  |  By: Lucas Borges
+By: Lucas Borges
 ─────────────────────────────────────────────────────────────────────────────
 """
 

@@ -18,7 +18,7 @@ Execute:
 Para arquivos com 2 linhas de cabeçalho (ex: Relatório de Faltas GERAL):
   python Scripts/importar_retornos_excel.py arquivo.xltx --mes 2026-06 --linha-header 2
 
-Castrillon Autopeças  |  By: LuCa$
+By: LuCa$
 ─────────────────────────────────────────────────────────────────────────────
 """
 
@@ -561,7 +561,7 @@ Exemplos:
 
     # ── Processamento ─────────────────────────────────────────────────────
     print(f"\n{'='*64}")
-    print(f"  Importar Retornos — Castrillon Autopeças")
+    print(f"  Importar Retornos")
     print(f"{'='*64}")
     print(f"  Arquivo      : {args.arquivo}")
     print(f"  Tipo         : {args.tipo}")

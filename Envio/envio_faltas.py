@@ -16,7 +16,7 @@ Estrutura esperada do Excel (linha 1 = título, linha 2 = cabeçalho):
   Coluna G → Abonadas
   Coluna H → Justificativa
 
-Castrillon Autopeças  |  By: LuCa$
+By: LuCa$
 ─────────────────────────────────────────────────────────────────────────────
 Dependências: pip install openpyxl python-dotenv
 ─────────────────────────────────────────────────────────────────────────────

@@ -4,7 +4,7 @@ envio_semanal.py
 Rotina de envio semanal de divergências de ponto.
 Lê arquivos Excel/PDF, conta divergências por filial, envia por e-mail
 e salva o histórico em historico_envios.json.
-Castrillon Autopeças  |  By: LuCa$
+By: LuCa$
 ─────────────────────────────────────────────────────────────────────────────
 Dependências: pip install openpyxl python-dotenv
 ─────────────────────────────────────────────────────────────────────────────

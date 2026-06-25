@@ -1,4 +1,4 @@
-"""
+﻿"""
 db_manager.py
 ─────────────────────────────────────────────────────────────────────────────
 Gerenciador do banco de dados SQLite — gestao_ponto.db
@@ -24,7 +24,7 @@ Uso:
   DB.atualizar_status_divergencia(sigla="MTZ", mes="2026-06",
                                    status_final="Concluído", respondeu=True)
 
-Castrillon Autopeças  |  By: LuCa$
+By: LuCa$
 ─────────────────────────────────────────────────────────────────────────────
 """
 
@@ -1294,7 +1294,7 @@ if __name__ == "__main__":
     import sys
 
     print("\n" + "=" * 60)
-    print("  🗄️  DB Manager — Castrillon Autopeças")
+    print("  🗄️  DB Manager")
     print("=" * 60)
 
     # Detecta caminho do JSON automaticamente
