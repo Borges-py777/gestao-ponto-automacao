@@ -43,7 +43,7 @@ LINHA2 = "─" * 60
 def _header():
     hora = datetime.now().strftime("%d/%m/%Y  %H:%M")
     print(f"\n{LINHA}")
-    print(f"  📊 CASTRILLON — Sistema de Acompanhamento de DP")
+    print(f"  📊 Sistema de Acompanhamento de DP")
     print(f"  {hora}")
     print(LINHA)
 
