@@ -37,11 +37,8 @@ MARCA = "DEMO"
 # ═══════════════════════════════════════════════════════════════════════════
 
 SIGLAS = [
-    "GNA","MTZ","QMA","PLA","MDO","VGA","ROO","SNP","SOR","TGA",
-    "GTA","AFL","PVA","CAC","LUB","CPA","REI","JNA","LRV","ANA",
-    "GN2","GN3","ITU","LUZ","JAT","CAT","CCL","ARI","PVH","VIL",
-    "ROL","JAR","STR","ITA","NPG","BAL","IMP","MBA","TNA","MTB",
-    "PMS","GUR","BCB","ALT","BL1","BL2","PPB","RED","PRG","CAS",
+    # Substitua pelas siglas reais das filiais da sua empresa.
+    "F01", "F02", "F03", "F04", "F05",
 ]
 
 TIPOS_DIV = [
