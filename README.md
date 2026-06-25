@@ -53,9 +53,6 @@ envia automaticamente por e-mail aos gestores responsáveis de cada unidade.
 ```
 gestao-ponto-automacao/
 │
-├── Assets/                        # Recursos estáticos (logo, imagens)
-│   └── logo.png
-│
 ├── Dashboards/                    # Dashboard interativo
 │   └── dashboard_semanal.py       # Streamlit — KPIs, filtros, abas
 │
@@ -70,6 +67,9 @@ gestao-ponto-automacao/
 │
 ├── Projeto/                       # Ponto de entrada do sistema
 │   └── envio_menu.py              # Menu principal + modo headless (CLI)
+│
+├── Scripts/                       # Suporte de Scripts para facilitar
+│   └── importar_retornos_excel.py # Preenchimento de KPIS no Dashboard
 │
 ├── Utils/                         # Utilitários compartilhados
 │   ├── db_manager.py              # CRUD e queries no banco SQLite
