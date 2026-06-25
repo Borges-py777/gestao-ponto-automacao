@@ -72,15 +72,15 @@ except ImportError:
 # ⚙️  CONFIGURAÇÕES GLOBAIS — lidas do ambiente (.env ou variáveis do SO)
 # =============================================================================
 # Crie um arquivo .env na mesma pasta com o conteúdo:
-#   SMTP_REMETENTE=ponto@castrillon.com.br
+#   SMTP_REMETENTE=seuemail@dominio.com.br
 #   SMTP_SENHA=sua_senha_de_app_aqui
 #   SMTP_HOST=smtp.gmail.com
 #   SMTP_PORT=465
-#   NOME_EMPRESA=Castrillon
+#   NOME_EMPRESA=Nome da Empresa
 #   DIAS_LIMITE_REENVIO=3
 #   MAX_TENTATIVAS=2
 
-REMETENTE = os.getenv("SMTP_REMETENTE", "ponto@castrillon.com.br")
+REMETENTE = os.getenv("SMTP_REMETENTE", "")
 SENHA = os.getenv("SMTP_SENHA", "")           # NUNCA coloque a senha aqui
 SMTP_HOST = os.getenv("SMTP_HOST",    "smtp.gmail.com")
 SMTP_PORT = int(os.getenv("SMTP_PORT", "465"))

@@ -179,7 +179,7 @@ def gerar_divergencias() -> list[dict]:
             envios.append({
                 "periodo_referencia": mes,
                 "sigla":              sigla,
-                "email":              f"dp.{sigla.lower()}@castrillon.com.br",
+                "email":              f"dp.{sigla.lower()}@empresa-demo.com.br",
                 "arquivo":            f"{sigla}_{mes.replace('-','_')}_Divergencias.xlsx",
                 "data_envio":         dt_envio,
                 "qtd_divergencias":   qtd,
@@ -217,7 +217,7 @@ def gerar_faltas() -> list[dict]:
             envios.append({
                 "periodo_referencia": mes,
                 "sigla":              sigla,
-                "email":              f"dp.{sigla.lower()}@castrillon.com.br",
+                "email":              f"dp.{sigla.lower()}@empresa-demo.com.br",
                 "arquivo":            f"{sigla}_{mes.replace('-','_')}_Faltas.xlsx",
                 "data_envio":         dt_envio,
                 "total_faltas":       total_f,
