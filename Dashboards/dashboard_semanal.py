@@ -69,7 +69,7 @@ LOGO_HTML = (
     f'<img src="data:image/png;base64,{LOGO_B64}" '
     f'style="height:64px;width:auto;max-width:240px;display:block;object-fit:contain;">'
     if LOGO_B64 else
-    '<span style="font-size:1.1rem;font-weight:700;color:#e6e9ef;letter-spacing:.02em;">CASTRILLON</span>'
+    '<span style="font-size:1.1rem;font-weight:700;color:#e6e9ef;letter-spacing:.02em;">NOME_EMPRESA</span>'
 )
 
 # ═══════════════════════════════════════════════════════════════════════════

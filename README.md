@@ -53,9 +53,6 @@ envia automaticamente por e-mail aos gestores responsáveis de cada unidade.
 ```
 gestao-ponto-automacao/
 │
-├── Assets/                        # Recursos estáticos (logo, imagens)
-│   └── logo.png
-│
 ├── Dashboards/                    # Dashboard interativo
 │   └── dashboard_semanal.py       # Streamlit — KPIs, filtros, abas
 │
@@ -71,12 +68,12 @@ gestao-ponto-automacao/
 ├── Projeto/                       # Ponto de entrada do sistema
 │   └── envio_menu.py              # Menu principal + modo headless (CLI)
 │
+├── Scripts/                       # Suporte de Scripts para facilitar
+│   └── importar_retornos_excel.py # Preenchimento de KPIS no Dashboard
+│
 ├── Utils/                         # Utilitários compartilhados
 │   ├── db_manager.py              # CRUD e queries no banco SQLite
 │   └── utils.py                   # Funções auxiliares (datas, formatação)
-│
-├── Scripts/                       # Scripts de suporte
-│   └── importar_retornos_excel.py # Importação de retornos via Excel colorido
 │
 ├── .env.example                   # Modelo de configuração (sem valores reais)
 ├── .gitignore                     # Proteção de arquivos sensíveis
@@ -185,8 +182,8 @@ MAX_TENTATIVAS=2
 
 **Lucas** — *LuCa$*
 
-[![GitHub](https://img.shields.io/badge/GitHub-seu--usuario-181717?style=flat&logo=github)](https://github.com/seu-usuario)
-[![LinkedIn](https://img.shields.io/badge/LinkedIn-seu--perfil-0A66C2?style=flat&logo=linkedin)](https://linkedin.com/in/seu-perfil)
+[![GitHub](https://img.shields.io/badge/GitHub-seu--usuario-181717?style=flat&logo=github)](https://github.com/Borges-py777)
+[![LinkedIn](https://img.shields.io/badge/LinkedIn-seu--perfil-0A66C2?style=flat&logo=linkedin)](https://linkedin.com/in/lucas-borges-8433372b5)
 
 ---
 
