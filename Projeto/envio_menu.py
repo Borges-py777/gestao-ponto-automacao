@@ -22,6 +22,7 @@ sys.path.insert(0, os.path.join(_ROOT_DIR, "Envio"))
 
 from envio_faltas import menu_faltas  # type: ignore[import-untyped]
 from envio_semanal import executar_envio_semanal, reler_divergencias_historico
+from envio_avulso import executar_envio_avulso  # type: ignore[import-untyped]
 from utils import (  # type: ignore[import-untyped]
     resumo_geral,
     atualizar_status_filiais,
@@ -62,6 +63,11 @@ def _exibir_menu():
     print("    f  →  Enviar faltas por e-mail")
     print()
     print(f"  {LINHA2}")
+    print("    ✉️   AVULSO — Envio simples (não computa no dashboard)")
+    print(f"  {LINHA2}")
+    print("    e  →  Enviar e-mail avulso para todas as filiais")
+    print()
+    print(f"  {LINHA2}")
     print("    📆  TRIMESTRAL — Fechamento de Banco de Horas")
     print(f"  {LINHA2}")
     print("    3  →  (em breve)")
@@ -94,6 +100,9 @@ def menu_principal():
 
         elif opcao == "f":
             menu_faltas()
+
+        elif opcao == "e":
+            executar_envio_avulso()
 
         elif opcao == "3":
             print("\n  ⚠️  Módulo trimestral ainda não disponível.")
