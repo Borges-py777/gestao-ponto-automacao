@@ -303,18 +303,19 @@ def _corpo_html(corpo_plain: str, assunto: str, logo_cid: str | None = None) -> 
 
 def enviar_email(
     destinatarios,          # str ou list[str]
-    caminho_arquivo: str,
+    caminho_arquivo: str | None,
     assunto: str,
     corpo: str,
-    nome_arquivo: str,
+    nome_arquivo: str | None,
     servidor_smtp=None,
     cc: list | None = None,
 ):
     """
-    Envia e-mail com anexo como multipart/alternative (plain + HTML).
+    Envia e-mail como multipart/alternative (plain + HTML).
     A logo é anexada como parte MIME com Content-ID (CID) e referenciada
     no HTML via cid: — compatível com Gmail, Outlook e demais clientes.
     Aceita destinatario único (str) ou lista de destinatários.
+    caminho_arquivo/nome_arquivo: anexo principal; se None, envia sem anexo.
     servidor_smtp: conexão reutilizável; se None, abre uma nova.
     """
     if isinstance(destinatarios, str):
@@ -363,14 +364,15 @@ def enviar_email(
         img_part.add_header("Content-Disposition", "inline", filename="logo.png")
         msg.attach(img_part)
 
-    # ── Anexo principal (relatório) ──────────────────────────────────────────
-    with open(caminho_arquivo, "rb") as f:
-        parte = MIMEBase("application", "octet-stream")
-        parte.set_payload(f.read())
-    encoders.encode_base64(parte)
-    parte.add_header("Content-Disposition",
-                     f'attachment; filename="{nome_arquivo}"')
-    msg.attach(parte)
+    # ── Anexo principal (relatório) — opcional ───────────────────────────────
+    if caminho_arquivo:
+        with open(caminho_arquivo, "rb") as f:
+            parte = MIMEBase("application", "octet-stream")
+            parte.set_payload(f.read())
+        encoders.encode_base64(parte)
+        parte.add_header("Content-Disposition",
+                         f'attachment; filename="{nome_arquivo}"')
+        msg.attach(parte)
 
     todos_destinos = destinatarios + cc
 
@@ -440,7 +442,8 @@ def executar_lote_envios(
 
     for i, envio in enumerate(envios, 1):
         destinatarios = envio.get("emails", [envio.get("email", "")])
-        caminho_arquivo = os.path.join(pasta, envio["arquivo"])
+        nome_arquivo = envio.get("arquivo") or ""
+        caminho_arquivo = os.path.join(pasta, nome_arquivo) if (pasta and nome_arquivo) else None
         assunto_final = (
             base_assunto
             .replace("{sigla}", envio["sigla"])
@@ -458,7 +461,7 @@ def executar_lote_envios(
                     caminho_arquivo=caminho_arquivo,
                     assunto=assunto_final,
                     corpo=corpo_final,
-                    nome_arquivo=envio["arquivo"],
+                    nome_arquivo=nome_arquivo or None,
                     servidor_smtp=servidor,
                 )
                 sucesso = True
@@ -478,7 +481,7 @@ def executar_lote_envios(
 
         # Monta registro base (campos comuns)
         registro_base = {
-            "arquivo":            envio["arquivo"],
+            "arquivo":            nome_arquivo,
             "sigla":              envio["sigla"],
             "email":              ", ".join(destinatarios),
             "data_envio":         datetime.now().strftime("%Y-%m-%d %H:%M"),
@@ -581,58 +584,6 @@ def salvar_historico(novos_registros: list):
         raise
 
 
-def atualizar_registro_historico(idx: int, campos: dict):
-    """
-    Atualiza status de um registro no banco pelo índice lógico.
-    Mantém assinatura compatível com atualizar_status_filiais.
-    """
-    try:
-        from db_manager import DB  # type: ignore[import-untyped]
-        mes   = campos.get("periodo_referencia") or campos.get("data_envio", "")[:7]
-        sigla = campos.get("sigla", "")
-        tipo  = campos.get("tipo_envio", "semanal")
-        campos_db = {k: v for k, v in campos.items()
-                     if k in ("status_final", "respondeu", "ajustado",
-                               "data_resposta", "data_ajuste", "observacoes")}
-        if campos_db:
-            if tipo == "faltas":
-                DB.atualizar_status_falta(sigla=sigla, mes=mes, **campos_db)
-            else:
-                DB.atualizar_status_divergencia(sigla=sigla, mes=mes, **campos_db)
-    except Exception as e:
-        registrar_log(f"Erro ao atualizar registro no banco: {e}")
-
-
-def exportar_historico_csv(script_dir: str = SCRIPT_DIR):
-    """Exporta todo o histórico para CSV."""
-    historico = carregar_historico()
-    if not historico:
-        print("❌ Nenhum histórico para exportar.")
-        return
-
-    campos_semanal = [
-        "data_envio", "sigla", "email", "arquivo", "tipo_envio",
-        "status_envio", "status_final", "respondeu", "data_resposta",
-        "ajustado", "data_ajuste", "tentativas", "erro", "periodo_referencia",
-        "qtd_divergencias", "aba_lida",
-    ]
-    campos_trimestral = [
-        "total_colaboradores", "saldo_positivo_horas", "saldo_negativo_horas",
-        "horas_a_pagar", "horas_a_descontar", "pendencias_aprovacao",
-        "observacao_trimestral",
-    ]
-    campos = campos_semanal + campos_trimestral
-
-    caminho_csv = os.path.join(
-        script_dir, f"historico_{datetime.now().strftime('%Y%m%d_%H%M')}.csv")
-    with open(caminho_csv, "w", encoding="utf-8-sig", newline="") as f:
-        writer = csv.DictWriter(f, fieldnames=campos, extrasaction="ignore")
-        writer.writeheader()
-        writer.writerows(historico)
-
-    print(f"✅ CSV exportado: {caminho_csv}")
-
-
 # =============================================================================
 # ⚠️  ALERTAS DE PRAZO
 # =============================================================================
@@ -720,96 +671,6 @@ def resumo_geral():
         for v in vencidos:
             print(
                 f"   - {v['sigla']} | {v['status_final']} | enviado em {v['data_envio']}")
-
-
-# =============================================================================
-# 📌 ATUALIZAR STATUS (terminal)
-# =============================================================================
-
-def atualizar_status_filiais():
-    historico = carregar_historico()
-    if not historico:
-        print("\n❌ Nenhum histórico encontrado.")
-        return
-
-    print("\n" + "=" * 70)
-    print("              📌 ATUALIZAÇÃO DE STATUS DAS FILIAIS")
-    print("=" * 70)
-    print("Filtrar por:  1 - Todos   2 - Aguardando Resposta   3 - Aguardando Ajuste")
-    filtro = input("Filtro (Enter = Todos): ").strip()
-    filtros_map = {"2": "Aguardando Resposta", "3": "Aguardando Ajuste"}
-    status_filtro = filtros_map.get(filtro)
-
-    lista = [
-        (idx, item) for idx, item in enumerate(historico)
-        if not status_filtro or item.get("status_final") == status_filtro
-    ]
-
-    if not lista:
-        print("❌ Nenhum registro encontrado com esse filtro.")
-        return
-
-    for num, (_, item) in enumerate(lista, 1):
-        divs = item.get("qtd_divergencias")
-        divs_txt = f"  [{divs} div.]" if divs is not None else ""
-        tipo_txt = f"  [{item.get('tipo_envio', '?')}]"
-        print(
-            f"  {num:>3}. {item.get('sigla', '?'):10} "
-            f"| {item.get('status_final', '?'):22} "
-            f"| {item.get('data_envio', '?')}"
-            f"{divs_txt}{tipo_txt}"
-        )
-
-    print("\nNúmero do registro para atualizar (0 para cancelar): ", end="")
-    try:
-        escolha = int(input().strip())
-    except ValueError:
-        print("❌ Entrada inválida.")
-        return
-
-    if escolha == 0:
-        print("⚠️  Cancelado.")
-        return
-
-    if not 1 <= escolha <= len(lista):
-        print("❌ Número inválido.")
-        return
-
-    idx_real, item = lista[escolha - 1]
-
-    print(f"\n{'─'*70}")
-    print(f"  Filial  : {item.get('sigla')}")
-    print(f"  E-mail  : {item.get('email')}")
-    print(f"  Arquivo : {item.get('arquivo')}")
-    print(f"  Enviado : {item.get('data_envio')}")
-    print(f"  Status  : {item.get('status_final')}")
-    print(f"  Tipo    : {item.get('tipo_envio', '?')}")
-
-    resposta = input("A filial/setor respondeu? (s/n): ").strip().lower()
-    if resposta == "s":
-        item["respondeu"] = True
-        item["data_resposta"] = datetime.now().strftime("%Y-%m-%d %H:%M")
-        item["status_final"] = "Respondido"
-
-        ajuste = input("Já foi ajustado/aprovado? (s/n): ").strip().lower()
-        if ajuste == "s":
-            item["ajustado"] = True
-            item["data_ajuste"] = datetime.now().strftime("%Y-%m-%d %H:%M")
-            item["status_final"] = "Concluído"
-        else:
-            item["ajustado"] = False
-            item["data_ajuste"] = None
-            item["status_final"] = "Aguardando Ajuste"
-    else:
-        item["respondeu"] = False
-        item["data_resposta"] = None
-        item["ajustado"] = False
-        item["data_ajuste"] = None
-        item["status_final"] = "Aguardando Resposta"
-
-    # ── Atualiza direto no banco via atualizar_registro_historico ───────────
-    atualizar_registro_historico(idx_real, item)
-    print("✅ Status atualizado com sucesso!")
 
 
 # =============================================================================

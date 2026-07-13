@@ -3,7 +3,12 @@ envio_avulso.py
 ─────────────────────────────────────────────────────────────────────────────
 Envio avulso de e-mail para todas as filiais.
 
-Fluxo idêntico ao semanal/faltas na seleção de pasta e mapeamento, porém:
+Modos de envio:
+  1) um arquivo por filial (pasta + mapeamento, igual ao semanal/faltas);
+  2) mesmo anexo para todas as filiais;
+  3) somente texto, sem anexo.
+
+Em todos os modos:
   • NÃO lê/conta divergências ou faltas do Excel;
   • NÃO grava histórico (historico_envios.json / banco);
   • NÃO registra governança (fechamento / indicadores).
@@ -62,30 +67,11 @@ def _editor_email_avulso() -> tuple:
 
 
 # =============================================================================
-# 🚀 ENVIO AVULSO — ARQUIVO POR FILIAL
+# 🚀 ENVIO AVULSO — ARQUIVO POR FILIAL / ANEXO ÚNICO / SOMENTE TEXTO
 # =============================================================================
 
-def executar_envio_avulso():
-    """
-    Seleciona uma pasta com um arquivo por filial, casa cada arquivo com o
-    e-mail do mapeamento (sigla → e-mail) e envia — sem gravar nada.
-    """
-    print("\n" + "=" * 70)
-    print("  ✉️  ENVIO AVULSO — não computa nem salva no dashboard")
-    print("=" * 70)
-
-    print("  📂 Selecione a pasta com os arquivos (um por filial)...")
-    pasta = selecionar_pasta()
-    if not pasta:
-        print("  ❌ Cancelado.")
-        return
-
-    arquivos = listar_arquivos_pasta(pasta)
-    if not arquivos:
-        print("  ❌ Nenhum arquivo encontrado na pasta.")
-        return
-    print(f"  ✅ {len(arquivos)} arquivo(s) encontrado(s)")
-
+def _selecionar_mapeamento() -> dict | None:
+    """Seleciona e carrega o arquivo de mapeamento SIGLA → e-mail."""
     print("\n  📄 Selecione o arquivo de mapeamento (TXT ou CSV):")
     caminho_txt = selecionar_arquivo(
         "Mapeamento SIGLA → E-mail",
@@ -93,15 +79,19 @@ def executar_envio_avulso():
     )
     if not caminho_txt:
         print("  ❌ Cancelado.")
-        return
+        return None
 
     mapeamento = ler_mapeamento_emails(caminho_txt)
     if not mapeamento:
         print("  ❌ Arquivo de mapeamento vazio ou inválido.")
-        return
+        return None
     print(f"  ✅ {len(mapeamento)} mapeamento(s) carregados")
+    return mapeamento
 
-    # Casa arquivos com o mapeamento pela sigla
+
+def _montar_envios_por_filial(pasta: str, mapeamento: dict) -> tuple[list, list]:
+    """Casa cada arquivo da pasta com o e-mail do mapeamento pela sigla."""
+    arquivos = listar_arquivos_pasta(pasta)
     envios, nao_encontrados = [], []
     for arquivo in arquivos:
         sigla = extrair_sigla_do_arquivo(arquivo, mapa_siglas=MAPA_SIGLA_CODIGO)
@@ -115,14 +105,92 @@ def executar_envio_avulso():
             })
         else:
             nao_encontrados.append({"arquivo": arquivo, "sigla": sigla})
+    return envios, nao_encontrados
 
-    if not envios:
-        print("  ❌ Nenhum arquivo correspondeu ao mapeamento.")
-        if nao_encontrados:
-            print("\n  ⚠️  Arquivos sem match:")
-            for item in nao_encontrados:
-                print(f"     - {item['arquivo']} (sigla: {item['sigla']})")
+
+def _montar_envios_para_todos(mapeamento: dict, arquivo: str = "") -> list:
+    """Um envio por sigla do mapeamento, todos com o mesmo anexo (ou nenhum)."""
+    return [
+        {
+            "arquivo": arquivo,
+            "sigla":   sigla,
+            "email":   emails[0],
+            "emails":  emails,
+        }
+        for sigla, emails in mapeamento.items()
+    ]
+
+
+def executar_envio_avulso():
+    """
+    Dispara e-mails para as filiais do mapeamento — sem gravar nada.
+    Modos: um arquivo por filial, mesmo anexo para todas, ou somente texto.
+    """
+    print("\n" + "=" * 70)
+    print("  ✉️  ENVIO AVULSO — não computa nem salva no dashboard")
+    print("=" * 70)
+
+    print("\n  Como deseja enviar?")
+    print("  1. Um arquivo por filial (pasta com arquivos nomeados por sigla)")
+    print("  2. Mesmo anexo para todas as filiais (ex.: um PDF informativo)")
+    print("  3. Somente texto, sem anexo (comunicado)")
+    modo = input("\n  Opção (1/2/3): ").strip()
+    if modo not in ("1", "2", "3"):
+        print("  ❌ Opção inválida.")
         return
+
+    pasta = ""
+    nao_encontrados = []
+
+    if modo == "1":
+        print("\n  📂 Selecione a pasta com os arquivos (um por filial)...")
+        pasta = selecionar_pasta()
+        if not pasta:
+            print("  ❌ Cancelado.")
+            return
+        arquivos = listar_arquivos_pasta(pasta)
+        if not arquivos:
+            print("  ❌ Nenhum arquivo encontrado na pasta.")
+            return
+        print(f"  ✅ {len(arquivos)} arquivo(s) encontrado(s)")
+
+        mapeamento = _selecionar_mapeamento()
+        if not mapeamento:
+            return
+
+        envios, nao_encontrados = _montar_envios_por_filial(pasta, mapeamento)
+        if not envios:
+            print("  ❌ Nenhum arquivo correspondeu ao mapeamento.")
+            if nao_encontrados:
+                print("\n  ⚠️  Arquivos sem match:")
+                for item in nao_encontrados:
+                    print(f"     - {item['arquivo']} (sigla: {item['sigla']})")
+            return
+
+    elif modo == "2":
+        print("\n  📎 Selecione o arquivo que será enviado a TODAS as filiais:")
+        caminho_anexo = selecionar_arquivo(
+            "Anexo único para todas as filiais",
+            [("Documentos", "*.pdf *.xlsx *.xls *.docx *.png *.jpg"), ("Todos", "*.*")]
+        )
+        if not caminho_anexo:
+            print("  ❌ Cancelado.")
+            return
+        pasta = os.path.dirname(caminho_anexo)
+        nome_anexo = os.path.basename(caminho_anexo)
+        print(f"  ✅ Anexo: {nome_anexo}")
+
+        mapeamento = _selecionar_mapeamento()
+        if not mapeamento:
+            return
+        envios = _montar_envios_para_todos(mapeamento, arquivo=nome_anexo)
+
+    else:  # modo == "3"
+        mapeamento = _selecionar_mapeamento()
+        if not mapeamento:
+            return
+        envios = _montar_envios_para_todos(mapeamento)
+        print("  ✅ Envio somente texto (sem anexo)")
 
     base_assunto, corpo = _editor_email_avulso()
 
@@ -130,7 +198,8 @@ def executar_envio_avulso():
     print(f"\n  ✅ {len(envios)} envio(s) prontos:")
     for i, e in enumerate(envios[:5], 1):
         dest_txt = ", ".join(e.get("emails", [e.get("email", "")]))
-        print(f"  {i}. {e['arquivo']} → {e['sigla']} → {dest_txt}")
+        anexo_txt = e["arquivo"] or "(sem anexo)"
+        print(f"  {i}. {anexo_txt} → {e['sigla']} → {dest_txt}")
     if len(envios) > 5:
         print(f"  ... e mais {len(envios)-5}")
 
