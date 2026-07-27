@@ -30,6 +30,7 @@ from utils import (  # type: ignore[import-untyped]
     salvar_historico, carregar_historico,
     alertas_pendentes, periodo_mensal_atual,
     executar_lote_envios, abrir_relatorio,
+    separar_grupos_cdpa, gerar_excel_grupo, _norm_num,
 )
 import os
 import sys
@@ -50,7 +51,7 @@ from db_manager import DB  # type: ignore[import-untyped]
 # 🗺️  MAPEAMENTO SIGLA → CÓDIGO DE FILIAL
 # =============================================================================
 
-from filiais import MAPA_SIGLA_CODIGO, MAPA_CODIGO_SIGLA as _CODIGO_PARA_SIGLA  # type: ignore[import-untyped]
+from filiais import MAPA_SIGLA_CODIGO, MAPA_CODIGO_SIGLA as _CODIGO_PARA_SIGLA, MAPA_DEPTO_SIGLA_CDPA  # type: ignore[import-untyped]
 
 
 def _norm_cod(val) -> str:
@@ -166,6 +167,32 @@ def contar_faltas_excel(caminho_arquivo: str, sigla: str | None = None) -> dict 
         else:
             dados_filial = dados
 
+        # Colaboradores de outras filiais lotados no CNPJ da CDPA: separa por
+        # COD.DEPT e gera um Excel filtrado por filial real (se aplicável).
+        grupos = {}
+        grupos_linhas = separar_grupos_cdpa(
+            todas_linhas, header_idx, cabecalho, col_filial, codigo_filial)
+        if grupos_linhas:
+            for sigla_grupo, linhas_grupo in grupos_linhas.items():
+                nome_gerado = gerar_excel_grupo(
+                    caminho_arquivo, todas_linhas, header_idx, linhas_grupo, sigla_grupo)
+                por_colab_grupo = defaultdict(lambda: {"nome": "", "faltas": 0})
+                for r in linhas_grupo:
+                    mat = str(r[col_mat]).strip() if r[col_mat] else "?"
+                    nome = str(r[col_nome]).strip() if r[col_nome] else "?"
+                    por_colab_grupo[mat]["nome"] = nome
+                    por_colab_grupo[mat]["faltas"] += 1
+                grupos[sigla_grupo] = {
+                    "qtd_colaboradores": len(por_colab_grupo),
+                    "total_faltas":      len(linhas_grupo),
+                    "qtd_registros":     len(linhas_grupo),
+                    "por_colaborador":   dict(por_colab_grupo),
+                    "arquivo":           nome_gerado,
+                }
+            # Linhas de outras filiais foram redistribuídas para `grupos` —
+            # o topo do resultado passa a refletir só o que sobrou da CDPA.
+            dados_filial = grupos_linhas.get("CDPA", [])
+
         # Contabiliza
         por_colaborador = defaultdict(lambda: {"nome": "", "faltas": 0})
         total_faltas = 0
@@ -178,13 +205,16 @@ def contar_faltas_excel(caminho_arquivo: str, sigla: str | None = None) -> dict 
             por_colaborador[mat]["faltas"] += 1
             total_faltas += 1
 
-        return {
+        resultado = {
             "qtd_colaboradores": len(por_colaborador),
             "total_faltas":      total_faltas,
             "qtd_registros":     total_faltas,
             "codigo_filial":     codigo_filial,
             "por_colaborador":   dict(por_colaborador),
         }
+        if grupos:
+            resultado["grupos"] = grupos
+        return resultado
 
     except ImportError:
         registrar_log("openpyxl não instalado. Execute: pip install openpyxl")
@@ -256,6 +286,14 @@ def contar_faltas_geral(caminho_arquivo: str) -> dict:
         col_mat = achar_col(["matricula", "matrícula"]) or 2
         col_nome = achar_col(["nome"]) or 3
         col_horas = achar_col(["autorizada"]) or 5
+        col_depto = achar_col(["depto", "departamento", "dept"])
+
+        # Colaboradores de outras filiais lotados no CNPJ da CDPA: se houver
+        # coluna de departamento, os códigos mapeados são resolvidos para o
+        # código real da filial antes de agregar (linha 311+), em vez de
+        # ficarem todos lançados como CDPA.
+        codigo_cdpa = MAPA_SIGLA_CODIGO.get("CDPA")
+        codigo_cdpa_norm = _norm_cod(codigo_cdpa) if codigo_cdpa else None
 
         dados = [r for r in todas_linhas[header_idx + 1:] if any(v is not None for v in r)]
 
@@ -282,6 +320,11 @@ def contar_faltas_geral(caminho_arquivo: str) -> dict:
             if not r[col_filial]:
                 continue
             cod = _norm_cod(r[col_filial])
+            if col_depto is not None and codigo_cdpa_norm and cod == codigo_cdpa_norm:
+                cod_depto = _norm_num(r[col_depto]) if r[col_depto] is not None else ""
+                sigla_real = MAPA_DEPTO_SIGLA_CDPA.get(cod_depto)
+                if sigla_real and sigla_real in MAPA_SIGLA_CODIGO:
+                    cod = _norm_cod(MAPA_SIGLA_CODIGO[sigla_real])
             mat = str(r[col_mat]).strip() if r[col_mat] else "?"
             nome = str(r[col_nome]).strip() if r[col_nome] else "?"
             # Cada linha = 1 falta, independente do valor de "Autorizadas" (4, 6 ou 8h)
@@ -566,6 +609,7 @@ def executar_envio_faltas_individual():
 
     # Lê faltas de cada arquivo
     print(f"\n  🔍 Lendo faltas dos arquivos...")
+    envios_lidos = []
     for envio in envios:
         caminho = os.path.join(pasta, envio["arquivo"])
         resultado = contar_faltas_excel(caminho, sigla=envio["sigla"])
@@ -587,6 +631,38 @@ def executar_envio_faltas_individual():
 
         envio["periodo_referencia"] = periodo
         envio["tipo_envio"] = "faltas"
+
+        grupos = (resultado or {}).get("grupos")
+        if not grupos:
+            envios_lidos.append(envio)
+            continue
+
+        # Colaboradores de outras filiais lotados no CNPJ da CDPA (COD.DEPT):
+        # substitui a entrada única da CDPA por uma entrada por filial real.
+        print(f"     ↳ COD.DEPT detectado — dividindo em {len(grupos)} filial(is) real(is):")
+        for sigla_grupo, dados_grupo in grupos.items():
+            if sigla_grupo not in mapeamento:
+                nao_encontrados.append(
+                    {"arquivo": dados_grupo["arquivo"], "sigla": sigla_grupo})
+                print(f"       ⚠️  {sigla_grupo:10} → sem e-mail no mapeamento (não enviado)")
+                continue
+            emails_grupo = mapeamento[sigla_grupo]
+            envios_lidos.append({
+                "arquivo":            dados_grupo["arquivo"],
+                "sigla":              sigla_grupo,
+                "email":              emails_grupo[0],
+                "emails":             emails_grupo,
+                "qtd_colaboradores":  dados_grupo["qtd_colaboradores"],
+                "total_faltas":       dados_grupo["total_faltas"],
+                "qtd_registros":      dados_grupo["qtd_registros"],
+                "periodo_referencia": periodo,
+                "tipo_envio":         "faltas",
+            })
+            print(
+                f"       📊 {sigla_grupo:10} → {dados_grupo['qtd_colaboradores']} colab. | "
+                f"{dados_grupo['total_faltas']} faltas (arquivo: {dados_grupo['arquivo']})")
+
+    envios = envios_lidos
 
     _confirmar_e_enviar(envios, nao_encontrados, pasta, periodo,
                         data_inicio=data_inicio, prazo_previsto=prazo_previsto,

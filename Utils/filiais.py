@@ -24,7 +24,8 @@ MAPA_SIGLA_CODIGO: dict[str, str] = {
     "JAR": "01005059", "JAT": "01006038", "JIP": "01005023", "JIP2": "01005066",
     "JNA": "01001057", "JUA": "01001044", "LEM": "01006069", "LRV": "01001056",
     "LUB": "01001036", "LUFEM": "04011033", "LUZ": "01006041", "MBA": "01008082",
-    "MDO": "01001003", "MIN": "01006067", "MTB": "01008086", "NMT": "01001017",
+    "MDO": "01001003", "MIN": "01006067", "MTB": "01008086", "MTZ": "01001064",
+    "NMT": "01001017",
     "NPG": "01007070", "PAR": "01008098", "PLA": "01001004", "PM2": "01008101",
     "PMS": "01008087", "PNA": "01008097", "PNEUS": "01001046", "PPB": "01008091",
     "PRG": "01008093", "PRT": "01006063", "PV2": "01005051", "PVA": "01001012",
@@ -37,3 +38,12 @@ MAPA_SIGLA_CODIGO: dict[str, str] = {
 }
 
 MAPA_CODIGO_SIGLA: dict[str, str] = {v: k for k, v in MAPA_SIGLA_CODIGO.items()}
+
+# Colaboradores lotados no CNPJ da filial CDPA (03016095) mas que pertencem
+# operacionalmente a outra filial — o Protheus não reflete isso na coluna
+# Filial (sempre CDPA), só no COD.DEPT. Chaves normalizadas sem zeros à
+# esquerda (ex.: "000000067" e "67" apontam para a mesma entrada).
+MAPA_DEPTO_SIGLA_CDPA: dict[str, str] = {
+    "64": "ALT", "65": "MTB", "66": "BL1",
+    "67": "BL2", "68": "CAS", "69": "PRG",
+}

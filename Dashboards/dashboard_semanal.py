@@ -24,7 +24,7 @@ import pandas as pd
 
 # ── Localiza Utils/ e Scripts/ a partir de Dashboards/ ──────────────────────
 _DASH_DIR = os.path.dirname(os.path.abspath(__file__))
-_ROOT_DIR  = os.path.dirname(_DASH_DIR)
+_ROOT_DIR = os.path.dirname(_DASH_DIR)
 sys.path.insert(0, os.path.join(_ROOT_DIR, "Utils"))
 sys.path.insert(0, os.path.join(_ROOT_DIR, "Scripts"))
 
@@ -40,16 +40,17 @@ try:
     from db_manager import DB  # type: ignore[import-untyped]
     _DB_OK = True
 except Exception as _e:
-    _DB_OK      = False
+    _DB_OK = False
     _DB_ERR_MSG = str(_e)
 
 # ── Importação de retornos Excel ─────────────────────────────────────────────
 try:
-    from importar_retornos_excel import ler_retornos_excel, aplicar_retornos  # type: ignore[import-untyped]
+    # type: ignore[import-untyped]
+    from importar_retornos_excel import ler_retornos_excel, aplicar_retornos
     _IMPORT_OK = True
 except Exception as _e_imp:
-    _IMPORT_OK    = False
-    _IMPORT_ERR   = str(_e_imp)
+    _IMPORT_OK = False
+    _IMPORT_ERR = str(_e_imp)
 
 # ── Logo ─────────────────────────────────────────────────────────────────────
 LOGO_B64: str = ""
@@ -289,6 +290,7 @@ body{{background:{C['bg_page']};overflow:hidden;-webkit-font-smoothing:antialias
 # FUNÇÕES DE DADOS
 # ═══════════════════════════════════════════════════════════════════════════
 
+
 @st.cache_data(ttl=60)
 def _load_div() -> pd.DataFrame:
     if not _DB_OK:
@@ -300,16 +302,25 @@ def _load_div() -> pd.DataFrame:
         df = pd.DataFrame(dados)
         df["data_envio"] = pd.to_datetime(df["data_envio"], errors="coerce")
         if "data_resposta" in df.columns:
-            df["data_resposta"] = pd.to_datetime(df["data_resposta"], errors="coerce")
-        df["qtd_divergencias"] = pd.to_numeric(df.get("qtd_divergencias", 0), errors="coerce").fillna(0)
-        df["semana"] = df["data_envio"].dt.strftime("%Y-W%V")
-        df["mes"]    = df["data_envio"].dt.strftime("%Y-%m")
+            df["data_resposta"] = pd.to_datetime(
+                df["data_resposta"], errors="coerce")
+        df["qtd_divergencias"] = pd.to_numeric(
+            df.get("qtd_divergencias", 0), errors="coerce").fillna(0)
+        # Agrupamento por CICLO DE FECHAMENTO (12→11), não por semana ISO de
+        # data_envio — data_envio é só quando o e-mail foi disparado, não
+        # reflete o ciclo real que o Excel importado representa.
+        df["mes"] = df["data_envio"].dt.strftime("%Y-%m")
+        if "ciclo_fechamento" not in df.columns:
+            df["ciclo_fechamento"] = None
         if "por_tipo" in df.columns:
             def _pt(v):
-                if isinstance(v, dict): return v
+                if isinstance(v, dict):
+                    return v
                 if isinstance(v, str):
-                    try: return json.loads(v)
-                    except Exception: return {}
+                    try:
+                        return json.loads(v)
+                    except Exception:
+                        return {}
                 return {}
             df["por_tipo"] = df["por_tipo"].apply(_pt)
         return df
@@ -328,12 +339,16 @@ def _load_fal() -> pd.DataFrame:
         df = pd.DataFrame(dados)
         df["data_envio"] = pd.to_datetime(df["data_envio"], errors="coerce")
         if "data_resposta" in df.columns:
-            df["data_resposta"] = pd.to_datetime(df["data_resposta"], errors="coerce")
-        df["total_faltas"]      = pd.to_numeric(df.get("total_faltas",      0), errors="coerce").fillna(0).astype(int)
-        df["qtd_colaboradores"] = pd.to_numeric(df.get("qtd_colaboradores", 0), errors="coerce").fillna(0).astype(int)
-        df["qtd_registros"]     = pd.to_numeric(df.get("qtd_registros",     0), errors="coerce").fillna(0).astype(int)
+            df["data_resposta"] = pd.to_datetime(
+                df["data_resposta"], errors="coerce")
+        df["total_faltas"] = pd.to_numeric(
+            df.get("total_faltas",      0), errors="coerce").fillna(0).astype(int)
+        df["qtd_colaboradores"] = pd.to_numeric(
+            df.get("qtd_colaboradores", 0), errors="coerce").fillna(0).astype(int)
+        df["qtd_registros"] = pd.to_numeric(
+            df.get("qtd_registros",     0), errors="coerce").fillna(0).astype(int)
         df["semana"] = df["data_envio"].dt.strftime("%Y-W%V")
-        df["mes"]    = df["data_envio"].dt.strftime("%Y-%m")
+        df["mes"] = df["data_envio"].dt.strftime("%Y-%m")
         return df
     except Exception:
         return pd.DataFrame()
@@ -385,7 +400,7 @@ def _load_hfp() -> pd.DataFrame:
 
 
 def _salvar_status_fal(sigla: str, mes: str, status: str, respondeu: bool,
-                        data_resp: str | None = None, obs: str = ""):
+                       data_resp: str | None = None, obs: str = ""):
     try:
         DB.atualizar_status_falta(
             sigla=sigla, mes=mes, status_final=status,
@@ -449,15 +464,15 @@ def _periodo_badge(label: str):
 
 
 def _ranking_row(i: int, nome: str, valor: int, max_val: int):
-    pct  = int(valor / max_val * 100) if max_val else 0
-    cor  = C["red"] if i == 0 else (C["amber"] if i < 3 else C["blue"])
+    pct = int(valor / max_val * 100) if max_val else 0
+    cor = C["red"] if i == 0 else (C["amber"] if i < 3 else C["blue"])
     st.markdown(
         f'<div style="display:flex;align-items:center;gap:14px;margin-bottom:9px;'
         f'padding:8px 12px;background:{C["bg_card"]};border:1px solid {C["border"]};border-radius:6px;">'
         f'<div style="font-family:\'IBM Plex Mono\',monospace;font-size:.78rem;color:{C["txt3"]};min-width:28px;">#{i+1:02d}</div>'
         f'<div style="font-size:.85rem;font-weight:500;color:{C["txt"]};min-width:80px;">{nome}</div>'
         f'<div style="flex:1;height:6px;background:{C["border"]};border-radius:3px;overflow:hidden;">'
-        f'<div style="height:100%;width:{max(4,pct)}%;background:{cor};opacity:.85;border-radius:3px;"></div></div>'
+        f'<div style="height:100%;width:{max(4, pct)}%;background:{cor};opacity:.85;border-radius:3px;"></div></div>'
         f'<div style="font-family:\'IBM Plex Mono\',monospace;font-size:.85rem;font-weight:600;color:{C["txt"]};'
         f'min-width:48px;text-align:right;">{valor:,}</div></div>',
         unsafe_allow_html=True,
@@ -476,14 +491,15 @@ def _tipo_card(label: str, qtd: int, pct: int, cor: str):
         f'{qtd}</span>'
         f'<span style="font-size:.72rem;color:{C["txt3"]};margin-left:6px;">{pct}%</span></div></div>'
         f'<div style="height:4px;background:{C["border"]};border-radius:2px;overflow:hidden;">'
-        f'<div style="height:100%;width:{max(4,pct)}%;background:{cor};opacity:.85;border-radius:2px;"></div>'
+        f'<div style="height:100%;width:{max(4, pct)}%;background:{cor};opacity:.85;border-radius:2px;"></div>'
         f'</div></div>', unsafe_allow_html=True,
     )
 
 
 def _sparkline_svg(values: list, color: str, w: int = 80, h: int = 22) -> str:
     """Gera SVG inline de sparkline (polyline) a partir de lista de floats."""
-    clean = [float(v) for v in values if v is not None and not (isinstance(v, float) and v != v)]
+    clean = [float(v) for v in values if v is not None and not (
+        isinstance(v, float) and v != v)]
     if len(clean) < 2:
         return ""
     mn, mx = min(clean), max(clean)
@@ -557,11 +573,11 @@ def _count_label(exib: int, total: int):
 # ═══════════════════════════════════════════════════════════════════════════
 # DADOS GLOBAIS
 # ═══════════════════════════════════════════════════════════════════════════
-df_div_full  = _load_div()
-df_fal_full  = _load_fal()
+df_div_full = _load_div()
+df_fal_full = _load_fal()
 df_fech_full = _load_fechamentos()
 df_hist_full = _load_historico_ind()
-df_hfp_full  = _load_hfp()
+df_hfp_full = _load_hfp()
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -570,12 +586,14 @@ df_hfp_full  = _load_hfp()
 
 def _fmt_comp_gov(s: str) -> str:
     """'2026-06' → 'Jun/2026'"""
-    _M = ["Jan","Fev","Mar","Abr","Mai","Jun","Jul","Ago","Set","Out","Nov","Dez"]
+    _M = ["Jan", "Fev", "Mar", "Abr", "Mai", "Jun",
+          "Jul", "Ago", "Set", "Out", "Nov", "Dez"]
     try:
         y, m = str(s).split("-")
         return f"{_M[int(m)-1]}/{y}"
     except Exception:
         return str(s)
+
 
 def _fmt_data_br(s) -> str:
     """'2026-06-12' (ou com hora) → '12-06-2026'; vazio/inválido → '—'"""
@@ -627,7 +645,8 @@ with st.sidebar:
         sorted(df_fal_full["mes_referencia"].dropna().unique(), reverse=True)
         if not df_fal_full.empty and "mes_referencia" in df_fal_full.columns else []
     )
-    _todas_comps_sb = sorted(set(_comps_div_sb) | set(_comps_fal_sb), reverse=True)
+    _todas_comps_sb = sorted(
+        set(_comps_div_sb) | set(_comps_fal_sb), reverse=True)
 
     competencia_global: str | None = None
     if _todas_comps_sb:
@@ -666,13 +685,19 @@ with st.sidebar:
         else df_div_full.copy()
     )
     if not _df_div_sb.empty:
-        periodos_div = sorted(_df_div_sb["semana"].dropna().unique(), reverse=True)
-        periodos_sel = st.multiselect("Período (Semana ISO)", periodos_div,
-                                      default=[], key="per_div")
-        siglas_div   = sorted(_df_div_sb["sigla"].dropna().unique())
-        siglas_sel   = st.multiselect("Filial", siglas_div, default=[], key="sig_div")
+        periodos_div = sorted(
+            _df_div_sb["mes_referencia"].dropna().unique(), reverse=True)
+        periodos_sel = st.multiselect(
+            "Ciclo de Fechamento", periodos_div,
+            format_func=lambda c: f"{_fmt_comp_gov(c)} · {_fmt_periodo_comp(c)}",
+            default=[], key="per_div",
+        )
+        siglas_div = sorted(_df_div_sb["sigla"].dropna().unique())
+        siglas_sel = st.multiselect(
+            "Filial", siglas_div, default=[], key="sig_div")
     else:
-        periodos_sel = []; siglas_sel = []
+        periodos_sel = []
+        siglas_sel = []
 
     st.markdown("---")
     st.markdown(
@@ -681,7 +706,8 @@ with st.sidebar:
         unsafe_allow_html=True,
     )
     for s, cor in [("Concluído", C["green"]), ("Respondido", C["blue"]),
-                   ("Aguardando Ajuste", C["amber"]), ("Aguardando Resposta", C["txt3"]),
+                   ("Aguardando Ajuste", C["amber"]
+                    ), ("Aguardando Resposta", C["txt3"]),
                    ("Erro", C["red"])]:
         st.markdown(
             f'<div style="display:flex;align-items:center;gap:10px;margin-bottom:7px;">'
@@ -691,7 +717,7 @@ with st.sidebar:
         )
 
     st.markdown("---")
-    if st.button("↻  Recarregar dados", use_container_width=True):
+    if st.button("↻  Recarregar dados", width="stretch"):
         st.cache_data.clear()
         st.rerun()
 
@@ -708,6 +734,7 @@ def _fmt_dt_gov(s) -> str:
     except Exception:
         return str(s)[:16]
 
+
 _gov_tipo_sel = st.radio(
     "Tipo do fechamento",
     ["Divergências", "Faltas"],
@@ -721,7 +748,8 @@ _df_f_all = (df_fech_full[df_fech_full["tipo"] == _gtk].reset_index(drop=True)
              if not df_fech_full.empty and "tipo" in df_fech_full.columns
              else pd.DataFrame())
 _df_f = (
-    _df_f_all[_df_f_all["competencia"] == competencia_global].reset_index(drop=True)
+    _df_f_all[_df_f_all["competencia"] ==
+              competencia_global].reset_index(drop=True)
     if competencia_global and not _df_f_all.empty and "competencia" in _df_f_all.columns
     else _df_f_all
 )
@@ -730,7 +758,8 @@ _df_h_all = (df_hist_full[df_hist_full["tipo"] == _gtk].reset_index(drop=True)
              if not df_hist_full.empty and "tipo" in df_hist_full.columns
              else pd.DataFrame())
 _df_h = (
-    _df_h_all[_df_h_all["competencia"] == competencia_global].reset_index(drop=True)
+    _df_h_all[_df_h_all["competencia"] ==
+              competencia_global].reset_index(drop=True)
     if competencia_global and not _df_h_all.empty and "competencia" in _df_h_all.columns
     else _df_h_all
 )
@@ -762,15 +791,15 @@ if _ult is None:
 
 else:
     # ── Preparar valores ────────────────────────────────────────────────────
-    _comp      = _fmt_comp_gov(str(_ult.get("competencia", "—")))
-    _resp      = str(_ult.get("responsavel") or "—")
-    _d_ini     = _fmt_dt_gov(_ult.get("data_inicio"))
-    _d_conc    = _fmt_dt_gov(_ult.get("data_conclusao"))
-    _dur       = _ult.get("duracao_minutos")
+    _comp = _fmt_comp_gov(str(_ult.get("competencia", "—")))
+    _resp = str(_ult.get("responsavel") or "—")
+    _d_ini = _fmt_dt_gov(_ult.get("data_inicio"))
+    _d_conc = _fmt_dt_gov(_ult.get("data_conclusao"))
+    _dur = _ult.get("duracao_minutos")
     _prazo_raw = str(_ult.get("prazo_previsto") or "")
-    _fil_esp   = int(_ult.get("filiais_esperadas") or 0)
-    _fil_proc  = int(_ult.get("filiais_processadas") or 0)
-    _tot_oc    = int(_ult.get("total_ocorrencias") or 0)
+    _fil_esp = int(_ult.get("filiais_esperadas") or 0)
+    _fil_proc = int(_ult.get("filiais_processadas") or 0)
+    _tot_oc = int(_ult.get("total_ocorrencias") or 0)
 
     _dur_str = "—"
     if _dur and not pd.isna(_dur):
@@ -788,7 +817,8 @@ else:
     if _prazo_raw and _ult.get("data_conclusao"):
         try:
             _dp = datetime.strptime(_prazo_raw[:10], "%Y-%m-%d")
-            _dc = datetime.strptime(str(_ult.get("data_conclusao", ""))[:10], "%Y-%m-%d")
+            _dc = datetime.strptime(
+                str(_ult.get("data_conclusao", ""))[:10], "%Y-%m-%d")
             _dd = (_dc - _dp).days
             if _dd < 0:
                 _sla_txt = "Antecipado"
@@ -811,9 +841,9 @@ else:
 
     # Indicadores de qualidade
     _tx_resp = f"{_hit['taxa_resposta']:.1f}%" if _hit is not None else "—"
-    _tx_res  = f"{_hit['taxa_resolucao']:.1f}%" if _hit is not None else "—"
-    _retr    = str(int(_hit["filiais_retrabalho"])) if _hit is not None else "—"
-    _tot_e   = str(int(_hit["total_envios"])) if _hit is not None else "—"
+    _tx_res = f"{_hit['taxa_resolucao']:.1f}%" if _hit is not None else "—"
+    _retr = str(int(_hit["filiais_retrabalho"])) if _hit is not None else "—"
+    _tot_e = str(int(_hit["total_envios"])) if _hit is not None else "—"
 
     # ── Cards ────────────────────────────────────────────────────────────────
     def _gov_card(col, label: str, value: str, sub: str = "", accent: str = ""):
@@ -850,7 +880,8 @@ else:
         _tl_items.append(("Conclusão", _d_conc, C["green"]))
     if _prazo_raw:
         try:
-            _pfmt = datetime.strptime(_prazo_raw[:10], "%Y-%m-%d").strftime("%d/%m/%Y")
+            _pfmt = datetime.strptime(
+                _prazo_raw[:10], "%Y-%m-%d").strftime("%d/%m/%Y")
         except Exception:
             _pfmt = _prazo_raw
         _tl_items.append(("Prazo Previsto", _pfmt, _sla_cor))
@@ -921,15 +952,17 @@ else:
         for _ei, (_, _er) in enumerate(_df_f.iterrows()):
             _bg_e = C["bg_card"] if _ei % 2 == 0 else C["bg_row"]
             _er_dur = _er.get("duracao_minutos")
-            _er_h, _er_m = divmod(int(_er_dur), 60) if _er_dur and not pd.isna(_er_dur) else (0, 0)
+            _er_h, _er_m = divmod(int(_er_dur), 60) if _er_dur and not pd.isna(
+                _er_dur) else (0, 0)
             _er_fil_proc = int(_er.get("filiais_processadas") or 0)
-            _er_fil_esp  = int(_er.get("filiais_esperadas")  or 0)
-            _er_cob_pct  = f" ({round(_er_fil_proc/_er_fil_esp*100)}%)" if _er_fil_esp > 0 else ""
+            _er_fil_esp = int(_er.get("filiais_esperadas") or 0)
+            _er_cob_pct = f" ({round(_er_fil_proc/_er_fil_esp*100)}%)" if _er_fil_esp > 0 else ""
             _cells_e = [
                 f"#{_ei+1:02d}",
                 _fmt_dt_gov(_er.get("data_inicio")),
                 _fmt_dt_gov(_er.get("data_conclusao")),
-                f"{_er_h}h {_er_m:02d}min" if _er_h else (f"{_er_m}min" if _er_m else "—"),
+                f"{_er_h}h {_er_m:02d}min" if _er_h else (
+                    f"{_er_m}min" if _er_m else "—"),
                 f"{_er_fil_proc}/{_er_fil_esp}{_er_cob_pct}",
                 f"{int(_er.get('total_ocorrencias') or 0):,}".replace(",", "."),
                 str(_er.get("responsavel") or "—"),
@@ -963,7 +996,7 @@ _alert_items: list = []
 if not df_hfp_full.empty:
     _hoje_str_alrt = datetime.now().strftime("%Y-%m-%d")
     for _, _hrow_alrt in df_hfp_full.iterrows():
-        _hst_alrt  = str(_hrow_alrt.get("status") or "Aberto")
+        _hst_alrt = str(_hrow_alrt.get("status") or "Aberto")
         _hprz_alrt = str(_hrow_alrt.get("prazo_previsto") or "")
         if (_hst_alrt != "Concluído"
                 and _hprz_alrt
@@ -1023,34 +1056,46 @@ with tab_div:
         _empty("Nenhum envio de divergências registrado. Faça um envio semanal primeiro.")
         st.stop()
 
-    # Aplica filtros (competência global primeiro, depois semana/filial)
+    # Aplica filtros (competência global primeiro, depois ciclo/filial)
     df = df_div_full.copy()
     if competencia_global and "mes_referencia" in df.columns:
         df = df[df["mes_referencia"] == competencia_global]
-    if periodos_sel: df = df[df["semana"].isin(periodos_sel)]
-    if siglas_sel:   df = df[df["sigla"].isin(siglas_sel)]
+    if periodos_sel:
+        df = df[df["mes_referencia"].isin(periodos_sel)]
+    if siglas_sel:
+        df = df[df["sigla"].isin(siglas_sel)]
 
     if df.empty:
-        _empty("Nenhum registro com os filtros atuais. Ajuste a seleção na barra lateral.")
+        _empty(
+            "Nenhum registro com os filtros atuais. Ajuste a seleção na barra lateral.")
     else:
         # ── KPIs ─────────────────────────────────────────────────────────
-        tot_filiais  = df["sigla"].nunique()
-        tot_enviados = len(df[df["status_envio"] == "Sucesso"]) if "status_envio" in df.columns else len(df)
+        tot_filiais = df["sigla"].nunique()
+        tot_enviados = len(df[df["status_envio"] == "Sucesso"]
+                           ) if "status_envio" in df.columns else len(df)
 
         df_rec = (df[df["qtd_divergencias"].notna()]
                   .sort_values("data_envio")
                   .groupby("sigla", as_index=False).last())
-        tot_divs   = int(df_rec["qtd_divergencias"].sum()) if not df_rec.empty else 0
-        media_divs = df_rec["qtd_divergencias"].mean()     if not df_rec.empty else float("nan")
+        tot_divs = int(df_rec["qtd_divergencias"].sum()
+                       ) if not df_rec.empty else 0
+        media_divs = df_rec["qtd_divergencias"].mean(
+        ) if not df_rec.empty else float("nan")
 
-        _periodo_badge(", ".join(periodos_sel) if periodos_sel else "Todos")
+        _periodo_badge(
+            ", ".join(_fmt_periodo_comp(p)
+                      for p in periodos_sel) if periodos_sel else "Todos"
+        )
 
         c1, c2, c3 = st.columns(3)
-        with c1: st.metric("Filiais",     tot_filiais)
-        with c2: st.metric("Enviados",    tot_enviados)
-        with c3: st.metric("Divergências",
-                            f"{tot_divs:,}".replace(",", "."),
-                            delta=f"média {media_divs:.1f}/filial" if not pd.isna(media_divs) else None)
+        with c1:
+            st.metric("Filiais",     tot_filiais)
+        with c2:
+            st.metric("Enviados",    tot_enviados)
+        with c3:
+            st.metric("Divergências",
+                      f"{tot_divs:,}".replace(",", "."),
+                      delta=f"média {media_divs:.1f}/filial" if not pd.isna(media_divs) else None)
 
         st.markdown("---")
 
@@ -1063,15 +1108,18 @@ with tab_div:
         else:
             fig = go.Figure(go.Bar(
                 x=df_bar["sigla"], y=df_bar["qtd_divergencias"].astype(int),
-                marker=dict(color=C["blue"], opacity=0.9, line=dict(width=0), cornerradius=3),
+                marker=dict(color=C["blue"], opacity=0.9,
+                            line=dict(width=0), cornerradius=3),
                 text=df_bar["qtd_divergencias"].astype(int),
                 textposition="outside", textfont=dict(color=C["txt2"], size=11),
                 hovertemplate="<b>%{x}</b><br>Divergências: <b>%{y}</b><extra></extra>",
                 cliponaxis=False,
             ))
-            lyt = _chart(340); lyt["xaxis"]["tickangle"] = -30
+            lyt = _chart(340)
+            lyt["xaxis"]["tickangle"] = -30
             fig.update_layout(**lyt)
-            st.plotly_chart(fig, config={"displayModeBar": False}, width="stretch")
+            st.plotly_chart(
+                fig, config={"displayModeBar": False}, width="stretch")
 
         # ── Tipos de ocorrência ───────────────────────────────────────────
         st.markdown("---")
@@ -1085,8 +1133,10 @@ with tab_div:
                         tipos_cnt[tipo] += int(qtd or 0)
 
         if tipos_cnt:
-            df_tipos = pd.DataFrame(tipos_cnt.most_common(), columns=["Tipo", "Quantidade"])
-            df_tipos["Label"] = df_tipos["Tipo"].str.replace(r"^\*+\s*", "", regex=True)
+            df_tipos = pd.DataFrame(tipos_cnt.most_common(), columns=[
+                                    "Tipo", "Quantidade"])
+            df_tipos["Label"] = df_tipos["Tipo"].str.replace(
+                r"^\*+\s*", "", regex=True)
             tot_tipos = df_tipos["Quantidade"].sum()
 
             col_tc, col_tk = st.columns([3, 2], gap="large")
@@ -1099,61 +1149,83 @@ with tab_div:
                     textfont=dict(color=C["txt2"], size=11), cliponaxis=False,
                     hovertemplate="<b>%{x}</b><br>%{y} ocorrências<extra></extra>",
                 ))
-                lyt3 = _chart(270); lyt3["xaxis"]["tickangle"] = -20
+                lyt3 = _chart(270)
+                lyt3["xaxis"]["tickangle"] = -20
                 fig3.update_layout(**lyt3)
-                st.plotly_chart(fig3, config={"displayModeBar": False}, width="stretch")
+                st.plotly_chart(
+                    fig3, config={"displayModeBar": False}, width="stretch")
 
             with col_tk:
-                st.markdown("<div style='height:4px'></div>", unsafe_allow_html=True)
+                st.markdown("<div style='height:4px'></div>",
+                            unsafe_allow_html=True)
                 for i, (_, r) in enumerate(df_tipos.iterrows()):
-                    pct = int(r["Quantidade"] / tot_tipos * 100) if tot_tipos else 0
-                    _tipo_card(r["Label"], int(r["Quantidade"]), pct, CORES_TIPOS[i % len(CORES_TIPOS)])
+                    pct = int(r["Quantidade"] / tot_tipos *
+                              100) if tot_tipos else 0
+                    _tipo_card(r["Label"], int(r["Quantidade"]),
+                               pct, CORES_TIPOS[i % len(CORES_TIPOS)])
         else:
-            st.info("Dados de tipo de ocorrência disponíveis a partir do próximo envio.")
+            st.info(
+                "Dados de tipo de ocorrência disponíveis a partir do próximo envio.")
 
-        # ── Evolução semanal (linha+área + barras eixo duplo) ─────────────
+        # ── Evolução por ciclo de fechamento (linha+área + barras eixo duplo) ──
         st.markdown("---")
-        _sec("Tendência", "Evolução de Divergências por Semana")
+        _sec("Tendência", "Evolução de Divergências por Ciclo de Fechamento")
         df_sem = (
             df_div_full[df_div_full["qtd_divergencias"].notna()]
-            .groupby("semana", as_index=False)["qtd_divergencias"]
-            .agg(total="sum", filiais="count")
-            .sort_values("semana")
+            .groupby("mes_referencia", as_index=False)
+            .agg(total=("qtd_divergencias", "sum"),
+                 filiais=("qtd_divergencias", "count"),
+                 ciclo_fechamento=("ciclo_fechamento", "first"))
+            # 'AAAA-MM' ordena cronologicamente
+            .sort_values("mes_referencia")
+        )
+        # Rótulo do eixo X: usa a coluna ciclo_fechamento gravada no banco
+        # (já traz o ano — evita colidir ciclos de anos diferentes no gráfico).
+        # Fallback para mes_referencia antigas que não puderam ser migradas.
+        df_sem["ciclo"] = df_sem.apply(
+            lambda r: r["ciclo_fechamento"] if pd.notna(r["ciclo_fechamento"]) and r["ciclo_fechamento"]
+            else (_fmt_periodo_comp(r["mes_referencia"]) or r["mes_referencia"]),
+            axis=1,
         )
         if len(df_sem) < 2:
-            st.info("Mínimo 2 semanas para exibir a evolução.")
+            st.info("Mínimo 2 ciclos de fechamento para exibir a evolução.")
         else:
             fig4 = go.Figure()
             fig4.add_trace(go.Scatter(
-                x=df_sem["semana"], y=df_sem["total"],
+                x=df_sem["ciclo"], y=df_sem["total"],
                 mode="none", fill="tozeroy", fillcolor="rgba(59,130,246,.08)",
                 showlegend=False, hoverinfo="skip",
             ))
             fig4.add_trace(go.Scatter(
-                x=df_sem["semana"], y=df_sem["total"],
+                x=df_sem["ciclo"], y=df_sem["total"],
                 mode="lines+markers+text", name="Total Divergências",
                 line=dict(color=C["blue"], width=2, shape="spline"),
-                marker=dict(size=8, color=C["blue"], line=dict(color=C["bg_page"], width=2)),
+                marker=dict(size=8, color=C["blue"], line=dict(
+                    color=C["bg_page"], width=2)),
                 text=df_sem["total"].astype(int), textposition="top center",
                 textfont=dict(color=C["txt2"], size=10),
-                hovertemplate="<b>Semana %{x}</b><br>Total: <b>%{y}</b><extra></extra>",
+                hovertemplate="<b>Ciclo %{x}</b><br>Total: <b>%{y}</b><extra></extra>",
             ))
             fig4.add_trace(go.Bar(
-                x=df_sem["semana"], y=df_sem["filiais"], name="Filiais",
+                x=df_sem["ciclo"], y=df_sem["filiais"], name="Filiais",
                 marker_color="rgba(148,163,184,.18)",
                 marker_line=dict(color="rgba(148,163,184,.25)", width=1),
                 yaxis="y2",
-                hovertemplate="<b>Semana %{x}</b><br>Filiais: <b>%{y}</b><extra></extra>",
+                hovertemplate="<b>Ciclo %{x}</b><br>Filiais: <b>%{y}</b><extra></extra>",
             ))
             lyt4 = _chart(310)
+            # Rótulos de ciclo são mais longos que a semana ISO ('12/05/2026 a
+            # 11/06/2026') — inclina o eixo X para não sobrepor.
+            lyt4["xaxis"]["tickangle"] = -20
             lyt4.update(showlegend=True,
                         legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1,
                                     font=dict(size=10, color=C["txt2"]), bgcolor="rgba(0,0,0,0)"),
                         yaxis2=dict(overlaying="y", side="right", showgrid=False, zeroline=False,
                                     linecolor="rgba(0,0,0,0)", tickfont=dict(size=10, color=C["txt3"])),
-                        margin=dict(l=4, r=4, t=30, b=10))
+                        margin=dict(l=4, r=4, t=30, b=40))
             fig4.update_layout(**lyt4)
-            st.plotly_chart(fig4, config={"displayModeBar": False}, width="stretch")
+            st.plotly_chart(
+                fig4, config={"displayModeBar": False}, width="stretch")
 
         # ── Ranking top 10 ────────────────────────────────────────────────
         st.markdown("---")
@@ -1166,7 +1238,8 @@ with tab_div:
         if not df_rank.empty:
             max_r = float(df_rank["qtd_divergencias"].max())
             for i, row in enumerate(df_rank.itertuples(index=False)):
-                _ranking_row(i, row.sigla, int(float(row.qtd_divergencias)), int(max_r))
+                _ranking_row(i, row.sigla, int(
+                    float(row.qtd_divergencias)), int(max_r))
         else:
             st.info("Sem dados de ranking.")
 
@@ -1174,10 +1247,12 @@ with tab_div:
         st.markdown("---")
         _sec("Registros", "Detalhamento por Filial")
 
-        cols_t = ["sigla", "email", "data_envio", "mes_referencia", "qtd_divergencias"]
+        cols_t = ["sigla", "email", "data_envio",
+                  "mes_referencia", "qtd_divergencias"]
         df_tab = df[[c for c in cols_t if c in df.columns]].copy()
         if "data_envio" in df_tab.columns:
-            df_tab["data_envio"] = df_tab["data_envio"].dt.strftime("%d/%m/%Y %H:%M")
+            df_tab["data_envio"] = df_tab["data_envio"].dt.strftime(
+                "%d/%m/%Y %H:%M")
         df_tab.rename(columns={
             "sigla": "Filial", "email": "E-mail", "data_envio": "Enviado em",
             "mes_referencia": "Mês Ref.", "qtd_divergencias": "Divergências",
@@ -1191,9 +1266,11 @@ with tab_div:
             busca_d = st.text_input("Buscar", value="", key="tab_d_busca",
                                     placeholder="Filial, e-mail, semana...")
         df_tf = df_tab.copy()
-        if fil_tab: df_tf = df_tf[df_tf["Filial"].isin(fil_tab)]
+        if fil_tab:
+            df_tf = df_tf[df_tf["Filial"].isin(fil_tab)]
         if busca_d.strip():
-            mask = df_tf.apply(lambda r: r.astype(str).str.lower().str.contains(busca_d.lower()).any(), axis=1)
+            mask = df_tf.apply(lambda r: r.astype(
+                str).str.lower().str.contains(busca_d.lower()).any(), axis=1)
             df_tf = df_tf[mask]
 
         _count_label(len(df_tf), len(df_tab))
@@ -1201,7 +1278,8 @@ with tab_div:
 
         # ── Export CSV ────────────────────────────────────────────────────
         st.markdown("---")
-        csv_d = df_tab.to_csv(index=False, encoding="utf-8-sig").encode("utf-8-sig")
+        csv_d = df_tab.to_csv(
+            index=False, encoding="utf-8-sig").encode("utf-8-sig")
         st.download_button("↓  Exportar CSV — Divergências", csv_d,
                            f"divergencias_{datetime.now().strftime('%Y%m%d_%H%M')}.csv", "text/csv")
 
@@ -1215,33 +1293,42 @@ with tab_fal:
     else:
         # Pré-filtra pela competência global para popular os selects corretamente
         _df_fal_comp = (
-            df_fal_full[df_fal_full["mes_referencia"] == competencia_global].copy()
+            df_fal_full[df_fal_full["mes_referencia"]
+                        == competencia_global].copy()
             if competencia_global and not df_fal_full.empty and "mes_referencia" in df_fal_full.columns
             else df_fal_full.copy()
         )
         fc1, fc2 = st.columns(2)
         with fc1:
-            per_fal = sorted(_df_fal_comp["semana"].dropna().unique(), reverse=True)
+            per_fal = sorted(
+                _df_fal_comp["semana"].dropna().unique(), reverse=True)
             per_sel = st.multiselect("Período", per_fal,
                                      default=[], key="fal_per")
         with fc2:
             sig_fal = sorted(_df_fal_comp["sigla"].dropna().unique())
-            sig_sel = st.multiselect("Filial", sig_fal, default=[], key="fal_sig")
+            sig_sel = st.multiselect(
+                "Filial", sig_fal, default=[], key="fal_sig")
 
         df_fal = _df_fal_comp.copy()
-        if per_sel: df_fal = df_fal[df_fal["semana"].isin(per_sel)]
-        if sig_sel: df_fal = df_fal[df_fal["sigla"].isin(sig_sel)]
+        if per_sel:
+            df_fal = df_fal[df_fal["semana"].isin(per_sel)]
+        if sig_sel:
+            df_fal = df_fal[df_fal["sigla"].isin(sig_sel)]
 
         if df_fal.empty:
             _empty("Nenhum registro com os filtros selecionados.")
         else:
-            df_fal_rec = (df_fal.sort_values("data_envio").groupby("sigla", as_index=False).last())
-            tot_fil_f  = df_fal["sigla"].nunique()
-            tot_falt   = int(df_fal_rec["total_faltas"].sum())
-            tot_colab  = int(df_fal_rec["qtd_colaboradores"].sum())
-            med_falt   = df_fal_rec["total_faltas"].mean() if not df_fal_rec.empty else float("nan")
-            tot_pend_f = len(df_fal[df_fal["status_final"] == "Aguardando Resposta"]) if "status_final" in df_fal.columns else 0
-            tot_resp_f = int(df_fal["respondeu"].sum()) if "respondeu" in df_fal.columns else 0
+            df_fal_rec = (df_fal.sort_values("data_envio").groupby(
+                "sigla", as_index=False).last())
+            tot_fil_f = df_fal["sigla"].nunique()
+            tot_falt = int(df_fal_rec["total_faltas"].sum())
+            tot_colab = int(df_fal_rec["qtd_colaboradores"].sum())
+            med_falt = df_fal_rec["total_faltas"].mean(
+            ) if not df_fal_rec.empty else float("nan")
+            tot_pend_f = len(df_fal[df_fal["status_final"] == "Aguardando Resposta"]
+                             ) if "status_final" in df_fal.columns else 0
+            tot_resp_f = int(df_fal["respondeu"].sum()
+                             ) if "respondeu" in df_fal.columns else 0
 
             st.markdown(
                 f'<div style="display:flex;align-items:flex-end;justify-content:space-between;'
@@ -1257,12 +1344,19 @@ with tab_fal:
             )
 
             k1, k2, k3, k4, k5 = st.columns(5)
-            with k1: st.metric("Filiais c/ Falta",  tot_fil_f)
-            with k2: st.metric("Total de Faltas",   f"{tot_falt:,}".replace(",", "."))
-            with k3: st.metric("Colaboradores",      tot_colab)
-            with k4: st.metric("Média / Filial",     f"{med_falt:.1f}" if not pd.isna(med_falt) else "—")
-            with k5: st.metric("Pendentes",          tot_pend_f,
-                                delta=f"{tot_resp_f} responderam" if tot_resp_f else None)
+            with k1:
+                st.metric("Filiais c/ Falta",  tot_fil_f)
+            with k2:
+                st.metric("Total de Faltas",
+                          f"{tot_falt:,}".replace(",", "."))
+            with k3:
+                st.metric("Colaboradores",      tot_colab)
+            with k4:
+                st.metric("Média / Filial",
+                          f"{med_falt:.1f}" if not pd.isna(med_falt) else "—")
+            with k5:
+                st.metric("Pendentes",          tot_pend_f,
+                          delta=f"{tot_resp_f} responderam" if tot_resp_f else None)
 
             st.markdown("---")
 
@@ -1273,7 +1367,7 @@ with tab_fal:
                 _sec("Análise por Filial", "Faltas e Colaboradores por Filial")
 
                 _top_opts = {"Top 10": 10, "Top 15": 15, "Todas": None}
-                _top_sel  = st.selectbox(
+                _top_sel = st.selectbox(
                     "Exibir filiais", list(_top_opts.keys()), index=0,
                     key="fal_top_n", label_visibility="collapsed",
                 )
@@ -1290,19 +1384,25 @@ with tab_fal:
                     _total_f = df_bar_f["total_faltas"].sum() or 1
 
                     def _tier_color_f(rank: int) -> str:
-                        if rank < 3:  return C["red"]
-                        if rank < 7:  return C["amber"]
+                        if rank < 3:
+                            return C["red"]
+                        if rank < 7:
+                            return C["amber"]
                         return C["blue"]
 
-                    _colors_f = [_tier_color_f(i) for i in range(len(df_bar_f))]
-                    _pct_f    = [f"{v / _total_f * 100:.1f}%" for v in df_bar_f["total_faltas"]]
-                    _ann_f    = [f"{int(v)} ({p})" for v, p in zip(df_bar_f["total_faltas"], _pct_f)]
-                    _rank_f   = [f"#{i+1:02d}" for i in range(len(df_bar_f))]
-                    _colr_f   = df_bar_f["qtd_colaboradores"].values
+                    _colors_f = [_tier_color_f(i)
+                                 for i in range(len(df_bar_f))]
+                    _pct_f = [
+                        f"{v / _total_f * 100:.1f}%" for v in df_bar_f["total_faltas"]]
+                    _ann_f = [f"{int(v)} ({p})" for v, p in zip(
+                        df_bar_f["total_faltas"], _pct_f)]
+                    _rank_f = [f"#{i+1:02d}" for i in range(len(df_bar_f))]
+                    _colr_f = df_bar_f["qtd_colaboradores"].values
 
                     fig_f = go.Figure(go.Bar(
                         x=df_bar_f["sigla"], y=df_bar_f["total_faltas"], name="Faltas",
-                        marker=dict(color=_colors_f, opacity=0.88, line=dict(width=0), cornerradius=3),
+                        marker=dict(color=_colors_f, opacity=0.88,
+                                    line=dict(width=0), cornerradius=3),
                         text=_ann_f, textposition="outside",
                         textfont=dict(color=C["txt2"], size=10), cliponaxis=False,
                         customdata=list(zip(_rank_f, _colr_f)),
@@ -1317,7 +1417,8 @@ with tab_fal:
                     lf["xaxis"]["tickangle"] = -30
                     lf.update(showlegend=False)
                     fig_f.update_layout(**lf)
-                    st.plotly_chart(fig_f, config={"displayModeBar": False}, use_container_width=True)
+                    st.plotly_chart(
+                        fig_f, config={"displayModeBar": False}, width="stretch")
 
             with col_fb:
                 _sec("Tendência", "Evolução de Faltas por Período")
@@ -1337,14 +1438,17 @@ with tab_fal:
                         x=df_evol_f["semana"], y=df_evol_f["total_faltas"],
                         mode="lines+markers+text", name="Total Faltas",
                         line=dict(color=C["red"], width=2, shape="spline"),
-                        marker=dict(size=7, color=C["red"], line=dict(color=C["bg_page"], width=2)),
+                        marker=dict(size=7, color=C["red"], line=dict(
+                            color=C["bg_page"], width=2)),
                         text=df_evol_f["total_faltas"].astype(int), textposition="top center",
                         textfont=dict(color=C["txt2"], size=10),
                         hovertemplate="<b>%{x}</b><br>Faltas: <b>%{y}</b><extra></extra>",
                     ))
-                    lev = _chart(340); lev["xaxis"]["tickangle"] = -20
+                    lev = _chart(340)
+                    lev["xaxis"]["tickangle"] = -20
                     fig_ev.update_layout(**lev)
-                    st.plotly_chart(fig_ev, config={"displayModeBar": False}, width="stretch")
+                    st.plotly_chart(
+                        fig_ev, config={"displayModeBar": False}, width="stretch")
                 else:
                     st.info("Mínimo 2 períodos para exibir evolução.")
 
@@ -1358,7 +1462,8 @@ with tab_fal:
             if not df_rank_f.empty:
                 max_rf = float(df_rank_f["total_faltas"].max())
                 for i, row in enumerate(df_rank_f.itertuples(index=False)):
-                    _ranking_row(i, row.sigla, int(float(row.total_faltas)), int(max_rf))
+                    _ranking_row(i, row.sigla, int(
+                        float(row.total_faltas)), int(max_rf))
             else:
                 st.info("Sem dados de ranking.")
 
@@ -1367,9 +1472,11 @@ with tab_fal:
             _sec("Registros", "Detalhamento por Filial — Faltas")
             cols_tf = ["sigla", "email", "data_envio", "mes_referencia",
                        "qtd_colaboradores", "total_faltas", "status_final"]
-            df_tab_f = df_fal[[c for c in cols_tf if c in df_fal.columns]].copy()
+            df_tab_f = df_fal[[
+                c for c in cols_tf if c in df_fal.columns]].copy()
             if "data_envio" in df_tab_f.columns:
-                df_tab_f["data_envio"] = df_tab_f["data_envio"].dt.strftime("%d/%m/%Y %H:%M")
+                df_tab_f["data_envio"] = df_tab_f["data_envio"].dt.strftime(
+                    "%d/%m/%Y %H:%M")
             df_tab_f.rename(columns={
                 "sigla": "Filial", "email": "E-mail", "data_envio": "Enviado em",
                 "mes_referencia": "Mês Ref.", "qtd_colaboradores": "Colaboradores",
@@ -1380,7 +1487,8 @@ with tab_fal:
                                     placeholder="Filial, e-mail, período...")
             df_tf2 = df_tab_f.copy()
             if busca_f.strip():
-                mask_f = df_tf2.apply(lambda r: r.astype(str).str.lower().str.contains(busca_f.lower()).any(), axis=1)
+                mask_f = df_tf2.apply(lambda r: r.astype(
+                    str).str.lower().str.contains(busca_f.lower()).any(), axis=1)
                 df_tf2 = df_tf2[mask_f]
 
             _count_label(len(df_tf2), len(df_tab_f))
@@ -1390,28 +1498,30 @@ with tab_fal:
             st.markdown("---")
             with st.expander("Registrar retorno de filial — Faltas", expanded=False):
                 pend_f = (df_fal[df_fal["status_final"].isin(["Aguardando Resposta", "Aguardando Ajuste"])]["sigla"]
-                           .dropna().unique().tolist()) if "status_final" in df_fal.columns else []
+                          .dropna().unique().tolist()) if "status_final" in df_fal.columns else []
                 cr1, cr2, cr3 = st.columns([2, 2, 3])
                 with cr1:
                     sig_ret = st.selectbox("Filial",
-                        sorted(pend_f) if pend_f else sorted(df_fal["sigla"].dropna().unique()), key="fal_ret_sig")
+                                           sorted(pend_f) if pend_f else sorted(df_fal["sigla"].dropna().unique()), key="fal_ret_sig")
                 with cr2:
                     sta_ret = st.selectbox("Novo Status",
-                        ["Respondido", "Aguardando Ajuste", "Concluído"], key="fal_ret_sta")
+                                           ["Respondido", "Aguardando Ajuste", "Concluído"], key="fal_ret_sta")
                 with cr3:
                     obs_ret = st.text_input("Observação", placeholder="Ex: Gerente confirmou via Hangouts",
                                             key="fal_ret_obs")
-                row_ret = df_fal[df_fal["sigla"] == sig_ret] if sig_ret else pd.DataFrame()
+                row_ret = df_fal[df_fal["sigla"] ==
+                                 sig_ret] if sig_ret else pd.DataFrame()
                 mes_ret = (row_ret["mes_referencia"].iloc[-1]
                            if not row_ret.empty and "mes_referencia" in row_ret.columns
                            else df_fal["mes_referencia"].iloc[0]
                            if not df_fal.empty and "mes_referencia" in df_fal.columns
                            else "")
-                resp_ret  = sta_ret in ("Respondido", "Concluído")
+                resp_ret = sta_ret in ("Respondido", "Concluído")
                 data_rret = datetime.now().strftime("%Y-%m-%d %H:%M") if resp_ret else None
                 if st.button("💾 Salvar Retorno", type="primary", key="fal_ret_btn"):
                     if sig_ret and mes_ret:
-                        _salvar_status_fal(sig_ret, mes_ret, sta_ret, resp_ret, data_rret, obs_ret)
+                        _salvar_status_fal(
+                            sig_ret, mes_ret, sta_ret, resp_ret, data_rret, obs_ret)
                         st.cache_data.clear()
                         st.success(f"✅ {sig_ret} — {mes_ret} → {sta_ret}")
                         st.rerun()
@@ -1419,7 +1529,8 @@ with tab_fal:
                         st.error("Selecione filial e verifique o período.")
 
             st.markdown("---")
-            csv_f = df_tab_f.to_csv(index=False, encoding="utf-8-sig").encode("utf-8-sig")
+            csv_f = df_tab_f.to_csv(
+                index=False, encoding="utf-8-sig").encode("utf-8-sig")
             st.download_button("↓  Exportar CSV — Faltas", csv_f,
                                f"faltas_{datetime.now().strftime('%Y%m%d_%H%M')}.csv", "text/csv")
 
@@ -1430,7 +1541,8 @@ with tab_fal:
 with tab_exec:
     df_res = _load_resumo()
 
-    _exec_comp_label   = _fmt_comp_gov(competencia_global) if competencia_global else datetime.now().strftime("%d/%m/%Y")
+    _exec_comp_label = _fmt_comp_gov(
+        competencia_global) if competencia_global else datetime.now().strftime("%d/%m/%Y")
     _exec_periodo_html = (
         f'<span style="font-size:.68rem;color:{C["txt3"]};margin-left:4px;">'
         f'{_fmt_periodo_comp(competencia_global)}</span>'
@@ -1468,7 +1580,7 @@ with tab_exec:
                    if _mes_ref_fal else df_fal_full.copy())
 
         # ── Métricas — Faltas ────────────────────────────────────────────────
-        _tot_fal  = len(_df_fal)
+        _tot_fal = len(_df_fal)
         _resp_fal = (int(_df_fal["respondeu"].sum())
                      if not _df_fal.empty and "respondeu" in _df_fal.columns else 0)
         _tot_oc_f = (int(_df_fal["total_faltas"].sum())
@@ -1476,10 +1588,11 @@ with tab_exec:
         _pend_fal = _tot_fal - _resp_fal
 
         # ── Percentuais ──────────────────────────────────────────────────────
-        _pct_resp_fal = round(_resp_fal / _tot_fal  * 100, 1) if _tot_fal  else 0.0
+        _pct_resp_fal = round(_resp_fal / _tot_fal * 100,
+                              1) if _tot_fal else 0.0
 
         _comp_label_fal = _mes_ref_fal if _mes_ref_fal else "–"
-        _tot_oc_f_fmt   = f"{_tot_oc_f:,}".replace(",", ".")
+        _tot_oc_f_fmt = f"{_tot_oc_f:,}".replace(",", ".")
 
         def _sema(pct, limites=(60, 80)):
             return C["green"] if pct >= limites[1] else C["amber"] if pct >= limites[0] else C["red"]
@@ -1547,7 +1660,8 @@ with tab_exec:
         _exec_card(
             _kb3, "Pendentes — Faltas",
             str(_pend_fal),
-            ("filiais que ainda não retornaram" if _pend_fal > 0 else "Todas retornaram"),
+            ("filiais que ainda não retornaram" if _pend_fal >
+             0 else "Todas retornaram"),
             C["red"] if _pend_fal > 0 else C["green"],
             tooltip="Filiais que receberam o relatório de faltas mas ainda não enviaram o retorno.",
         )
@@ -1556,8 +1670,10 @@ with tab_exec:
         # SEÇÃO 3 — EVOLUÇÃO HISTÓRICA (condicional: ≥ 2 competências)
         # ════════════════════════════════════════════════════════════════════
         if not df_res.empty and "tipo" in df_res.columns:
-            div_men = df_res[df_res["tipo"] == "divergencias"].sort_values("mes_referencia")
-            fal_men = df_res[df_res["tipo"] == "faltas"].sort_values("mes_referencia")
+            div_men = df_res[df_res["tipo"] ==
+                             "divergencias"].sort_values("mes_referencia")
+            fal_men = df_res[df_res["tipo"] ==
+                             "faltas"].sort_values("mes_referencia")
             _tem_hist_div = len(div_men) >= 2
             _tem_hist_fal = len(fal_men) >= 2
 
@@ -1577,22 +1693,27 @@ with tab_exec:
                         ))
                         lm1 = _chart(300)
                         fig_dm.update_layout(**lm1)
-                        st.markdown(f'<div class="eyebrow">Divergências por Mês</div>', unsafe_allow_html=True)
-                        st.plotly_chart(fig_dm, config={"displayModeBar": False}, width="stretch")
+                        st.markdown(
+                            f'<div class="eyebrow">Divergências por Mês</div>', unsafe_allow_html=True)
+                        st.plotly_chart(
+                            fig_dm, config={"displayModeBar": False}, width="stretch")
 
                 with col_e2:
                     if _tem_hist_fal:
                         fig_fm = go.Figure(go.Bar(
                             x=fal_men["mes_referencia"], y=fal_men["total_ocorrencias"],
-                            marker=dict(color=C["red"], opacity=0.8, cornerradius=3),
+                            marker=dict(color=C["red"],
+                                        opacity=0.8, cornerradius=3),
                             text=fal_men["total_ocorrencias"], textposition="outside",
                             textfont=dict(size=10, color=C["txt2"]),
                             hovertemplate="<b>%{x}</b><br>%{y} faltas<extra></extra>",
                         ))
                         lm2 = _chart(300)
                         fig_fm.update_layout(**lm2)
-                        st.markdown(f'<div class="eyebrow">Faltas por Mês</div>', unsafe_allow_html=True)
-                        st.plotly_chart(fig_fm, config={"displayModeBar": False}, width="stretch")
+                        st.markdown(
+                            f'<div class="eyebrow">Faltas por Mês</div>', unsafe_allow_html=True)
+                        st.plotly_chart(
+                            fig_fm, config={"displayModeBar": False}, width="stretch")
 
                 # ── Tabela resumo mensal ──────────────────────────────────
                 st.markdown("---")
@@ -1608,11 +1729,12 @@ with tab_exec:
                     "total_ocorrencias": "Ocorrências", "filiais_responderam": "Responderam",
                     "filiais_pendentes": "Pendentes", "filiais_concluidas": "Concluídas",
                 }
-                _heads_r = "".join(f"<th>{_col_labels_r.get(c, c)}</th>" for c in _cols_res)
+                _heads_r = "".join(
+                    f"<th>{_col_labels_r.get(c, c)}</th>" for c in _cols_res)
 
                 def _tipo_badge_r(tipo: str) -> str:
                     t = str(tipo).lower()
-                    if "divers" in t:
+                    if "diverg" in t:
                         cor, lbl = C["blue"], "Divergências"
                     elif "falt" in t:
                         cor, lbl = C["red"], "Faltas"
@@ -1627,7 +1749,7 @@ with tab_exec:
                     )
 
                 def _prog_r(val, total, cor_bar: str) -> str:
-                    _v  = 0 if (val is None or pd.isna(val)) else int(val)
+                    _v = 0 if (val is None or pd.isna(val)) else int(val)
                     pct = int(_v / total * 100) if total else 0
                     return (
                         f'<div style="display:flex;align-items:center;gap:8px;">'
@@ -1642,11 +1764,12 @@ with tab_exec:
 
                 _rows_r = ""
                 for _ri, (_, _rrow) in enumerate(_df_res_s.iterrows()):
-                    _rbg      = C["bg_card"] if _ri % 2 == 0 else C["bg_row"]
+                    _rbg = C["bg_card"] if _ri % 2 == 0 else C["bg_row"]
                     _rtot_raw = _rrow.get("total_filiais", 0)
-                    _rtot     = 0 if (_rtot_raw is None or pd.isna(_rtot_raw)) else int(_rtot_raw)
-                    _r_is_div = "divers" in str(_rrow.get("tipo", "")).lower()
-                    _cells_r  = []
+                    _rtot = 0 if (_rtot_raw is None or pd.isna(
+                        _rtot_raw)) else int(_rtot_raw)
+                    _r_is_div = "diverg" in str(_rrow.get("tipo", "")).lower()
+                    _cells_r = []
                     for _rc in _cols_res:
                         _rv = _rrow[_rc]
                         if _rc == "mes_referencia":
@@ -1667,21 +1790,26 @@ with tab_exec:
                                 f'font-size:.9rem;font-weight:600;color:{C["txt"]};">{(0 if (_rv is None or pd.isna(_rv)) else int(_rv))}</span>'
                             )
                         elif _rc == "filiais_responderam":
-                            _cells_r.append("—" if _r_is_div else _prog_r(_rv, _rtot, C["blue"]))
+                            _cells_r.append("—" if _r_is_div else _prog_r(
+                                _rv, _rtot, C["blue"]))
                         elif _rc == "filiais_pendentes":
                             if _r_is_div:
-                                _cells_r.append(f'<span style="color:{C["txt3"]};">—</span>')
+                                _cells_r.append(
+                                    f'<span style="color:{C["txt3"]};">—</span>')
                             else:
-                                _pv = 0 if (_rv is None or pd.isna(_rv)) else int(_rv)
+                                _pv = 0 if (_rv is None or pd.isna(
+                                    _rv)) else int(_rv)
                                 _pvc = C["amber"] if _pv > 0 else C["txt3"]
                                 _cells_r.append(
                                     f'<span style="font-family:\'IBM Plex Mono\',monospace;'
                                     f'color:{_pvc};font-weight:500;">{_pv}</span>'
                                 )
                         elif _rc == "filiais_concluidas":
-                            _cells_r.append("—" if _r_is_div else _prog_r(_rv, _rtot, C["green"]))
+                            _cells_r.append("—" if _r_is_div else _prog_r(
+                                _rv, _rtot, C["green"]))
                         else:
-                            _cells_r.append(f'<span style="color:{C["txt2"]};">{_rv}</span>')
+                            _cells_r.append(
+                                f'<span style="color:{C["txt2"]};">{_rv}</span>')
 
                     _tds_r = "".join(
                         f'<td style="padding:10px 16px;border-bottom:1px solid {C["border"]};">{c}</td>'
@@ -1725,7 +1853,7 @@ with tab_hist:
     _bf_col, _ = st.columns([2, 4])
     with _bf_col:
         if st.button("↺  Recalcular Histórico dos Envios Existentes",
-                     key="hist_recalc", use_container_width=True):
+                     key="hist_recalc", width="stretch"):
             with st.spinner("Recalculando..."):
                 try:
                     _res = DB.recalcular_historico_todos()
@@ -1756,11 +1884,13 @@ with tab_hist:
         _dh = df_hist_full.copy()
         _dh = _dh.sort_values("competencia")
 
-        _tipos_disp = sorted(_dh["tipo"].unique().tolist()) if "tipo" in _dh.columns else []
-        _tipo_map   = {"divergencias": "Divergências", "faltas": "Faltas"}
-        _tipo_opts  = ["Todos"] + [_tipo_map.get(t, t.capitalize()) for t in _tipos_disp]
-        _hist_tipo  = st.radio("Exibir", _tipo_opts, horizontal=True,
-                                key="hist_tipo", label_visibility="collapsed")
+        _tipos_disp = sorted(_dh["tipo"].unique().tolist()
+                             ) if "tipo" in _dh.columns else []
+        _tipo_map = {"divergencias": "Divergências", "faltas": "Faltas"}
+        _tipo_opts = ["Todos"] + \
+            [_tipo_map.get(t, t.capitalize()) for t in _tipos_disp]
+        _hist_tipo = st.radio("Exibir", _tipo_opts, horizontal=True,
+                              key="hist_tipo", label_visibility="collapsed")
 
         if _hist_tipo != "Todos":
             _gtk_h = "divergencias" if _hist_tipo == "Divergências" else "faltas"
@@ -1806,7 +1936,8 @@ with tab_hist:
                             fig_tx.add_trace(go.Scatter(
                                 x=_sub["competencia"], y=_sub["taxa_resposta"],
                                 mode="lines+markers", name="Resposta",
-                                line=dict(color=C["violet"], width=2, dash="dot"),
+                                line=dict(color=C["violet"],
+                                          width=2, dash="dot"),
                                 marker=dict(size=7, color=C["violet"]),
                                 hovertemplate="<b>%{x}</b><br>Resposta: %{y:.1f}%<extra></extra>",
                             ))
@@ -1814,8 +1945,10 @@ with tab_hist:
                             fig_tx.add_trace(go.Scatter(
                                 x=_sub["competencia"], y=_sub["taxa_resolucao"],
                                 mode="lines+markers", name="Resolução",
-                                line=dict(color=C["teal"], width=2, dash="dot"),
-                                marker=dict(size=7, color=C["teal"], symbol="diamond"),
+                                line=dict(color=C["teal"],
+                                          width=2, dash="dot"),
+                                marker=dict(
+                                    size=7, color=C["teal"], symbol="diamond"),
                                 hovertemplate="<b>%{x}</b><br>Resolução: %{y:.1f}%<extra></extra>",
                             ))
                         _lm_tx = _chart(300)
@@ -1828,32 +1961,37 @@ with tab_hist:
                                        gridcolor="rgba(36,43,56,.55)", zeroline=False),
                         )
                         fig_tx.update_layout(**_lm_tx)
-                        st.plotly_chart(fig_tx, config={"displayModeBar": False}, width="stretch")
+                        st.plotly_chart(
+                            fig_tx, config={"displayModeBar": False}, width="stretch")
 
                 with _ch2:
                     fig_rt = go.Figure()
                     for _tp in _dh["tipo"].unique():
-                        _sub = _dh[_dh["tipo"] == _tp].sort_values("competencia")
+                        _sub = _dh[_dh["tipo"] == _tp].sort_values(
+                            "competencia")
                         _lbl = "Divergências" if _tp == "divergencias" else "Faltas"
                         _cor = C["amber"] if _tp == "divergencias" else C["violet"]
                         if "filiais_retrabalho" in _sub.columns:
                             fig_rt.add_trace(go.Bar(
                                 x=_sub["competencia"], y=_sub["filiais_retrabalho"],
                                 name=f"Retrabalho ({_lbl})",
-                                marker=dict(color=_cor, opacity=0.85, cornerradius=3),
+                                marker=dict(
+                                    color=_cor, opacity=0.85, cornerradius=3),
                                 hovertemplate="<b>%{x}</b><br>Retrabalho: %{y} filiais<extra></extra>",
                             ))
                     _lm_rt = _chart(300)
                     _lm_rt.update(barmode="group", showlegend=True,
-                                   legend=dict(orientation="h", y=1.1,
-                                               font=dict(size=10, color=C["txt2"]),
-                                               bgcolor="rgba(0,0,0,0)"))
+                                  legend=dict(orientation="h", y=1.1,
+                                              font=dict(
+                                                  size=10, color=C["txt2"]),
+                                              bgcolor="rgba(0,0,0,0)"))
                     fig_rt.update_layout(**_lm_rt)
                     st.markdown(
                         f'<div class="eyebrow" style="margin-top:4px;">Filiais em Retrabalho</div>',
                         unsafe_allow_html=True,
                     )
-                    st.plotly_chart(fig_rt, config={"displayModeBar": False}, width="stretch")
+                    st.plotly_chart(
+                        fig_rt, config={"displayModeBar": False}, width="stretch")
 
                 # ── Gráfico 2: Volume + SLA ───────────────────────────────
                 st.markdown("---")
@@ -1863,25 +2001,29 @@ with tab_hist:
                 with _ch3:
                     fig_oc = go.Figure()
                     for _tp in _dh["tipo"].unique():
-                        _sub = _dh[_dh["tipo"] == _tp].sort_values("competencia")
+                        _sub = _dh[_dh["tipo"] == _tp].sort_values(
+                            "competencia")
                         _lbl = "Divergências" if _tp == "divergencias" else "Faltas"
                         _cor = C["blue"] if _tp == "divergencias" else C["red"]
                         if "total_ocorrencias" in _sub.columns:
                             fig_oc.add_trace(go.Bar(
                                 x=_sub["competencia"], y=_sub["total_ocorrencias"],
                                 name=_lbl,
-                                marker=dict(color=_cor, opacity=0.85, cornerradius=3),
+                                marker=dict(
+                                    color=_cor, opacity=0.85, cornerradius=3),
                                 text=_sub["total_ocorrencias"], textposition="outside",
                                 textfont=dict(size=10, color=C["txt2"]),
                                 hovertemplate="<b>%{x}</b><br>%{y} ocorrências<extra></extra>",
                             ))
                     _lm_oc = _chart(280)
                     _lm_oc.update(barmode="group", showlegend=True,
-                                   legend=dict(orientation="h", y=1.1,
-                                               font=dict(size=10, color=C["txt2"]),
-                                               bgcolor="rgba(0,0,0,0)"))
+                                  legend=dict(orientation="h", y=1.1,
+                                              font=dict(
+                                                  size=10, color=C["txt2"]),
+                                              bgcolor="rgba(0,0,0,0)"))
                     fig_oc.update_layout(**_lm_oc)
-                    st.plotly_chart(fig_oc, config={"displayModeBar": False}, width="stretch")
+                    st.plotly_chart(
+                        fig_oc, config={"displayModeBar": False}, width="stretch")
 
                 with _ch4:
                     _dh_sla = (_dh[_dh["dias_atraso"].notna()].copy()
@@ -1893,8 +2035,10 @@ with tab_hist:
                         fig_sla2 = go.Figure(go.Bar(
                             x=_dh_sla["competencia"],
                             y=_dh_sla["dias_atraso"],
-                            marker=dict(color=_sla_cors, opacity=0.85, cornerradius=3),
-                            text=[f"{int(v):+d}d" for v in _dh_sla["dias_atraso"]],
+                            marker=dict(color=_sla_cors,
+                                        opacity=0.85, cornerradius=3),
+                            text=[
+                                f"{int(v):+d}d" for v in _dh_sla["dias_atraso"]],
                             textposition="outside",
                             textfont=dict(size=10, color=C["txt2"]),
                             hovertemplate="<b>%{x}</b><br>SLA: %{y:+d} dias<extra></extra>",
@@ -1914,7 +2058,8 @@ with tab_hist:
                             f'Negativo = antecipado &nbsp;|&nbsp; Positivo = atraso</div>',
                             unsafe_allow_html=True,
                         )
-                        st.plotly_chart(fig_sla2, config={"displayModeBar": False}, width="stretch")
+                        st.plotly_chart(fig_sla2, config={
+                                        "displayModeBar": False}, width="stretch")
                     else:
                         st.markdown(
                             f'<div style="background:{C["bg_card"]};border:1px dashed {C["border2"]};'
@@ -1935,21 +2080,24 @@ with tab_gov:
             f'<div style="font-size:1.05rem;font-weight:600;color:{C["txt"]};margin-top:3px;">'
             f'Histórico de Fechamentos do Processo de Ponto</div>'
             f'<div style="font-size:.78rem;color:{C["txt3"]};margin-top:4px;">'
-            f'Ciclo por competência: início dia 12, prazo dia 21 do mês seguinte · '
+            f'Ciclo por competência: início dia {DB.DIA_INICIO_TRATAMENTO}, '
+            f'prazo dia {DB.DIA_PRAZO_FECHAMENTO} do mesmo mês · '
             f'Para gráficos de tendência, use a aba '
             f'<strong style="color:{C["txt2"]};">Tendências</strong></div>'
             f'</div>',
             unsafe_allow_html=True,
         )
     with _ghd2:
-        st.markdown("<div style='margin-top:28px;'></div>", unsafe_allow_html=True)
-        if st.button("↺ Sincronizar Fechamentos", key="gov_sync_btn", use_container_width=True,
+        st.markdown("<div style='margin-top:28px;'></div>",
+                    unsafe_allow_html=True)
+        if st.button("↺ Sincronizar Fechamentos", key="gov_sync_btn", width="stretch",
                      help="Recalcula totais e pendências a partir dos envios registrados"):
             with st.spinner("Sincronizando..."):
                 try:
                     _sync_r = DB.recalcular_todos_fechamentos()
                     st.cache_data.clear()
-                    st.success(f"✓ {_sync_r['processados']} competência(s) sincronizada(s).")
+                    st.success(
+                        f"✓ {_sync_r['processados']} competência(s) sincronizada(s).")
                 except Exception as _se:
                     st.error(f"Erro ao sincronizar: {_se}")
             st.rerun()
@@ -1973,7 +2121,7 @@ with tab_gov:
             if "status" in _hfp.columns else pd.DataFrame()
         )
         _gn_total = len(_hfp)
-        _gn_conc  = len(_hfp_conc)
+        _gn_conc = len(_hfp_conc)
 
         if not _hfp_conc.empty and "dias_para_fechamento" in _hfp_conc.columns:
             _gmed_dias = _hfp_conc["dias_para_fechamento"].dropna()
@@ -1984,11 +2132,11 @@ with tab_gov:
         _gn_prazo = 0
         if (not _hfp_conc.empty and
                 "data_fechamento" in _hfp_conc.columns and
-                "prazo_previsto"  in _hfp_conc.columns):
+                "prazo_previsto" in _hfp_conc.columns):
             for _, _prow in _hfp_conc.iterrows():
                 try:
                     _df_v = str(_prow.get("data_fechamento") or "")
-                    _dp_v = str(_prow.get("prazo_previsto")  or "")
+                    _dp_v = str(_prow.get("prazo_previsto") or "")
                     if _df_v and _dp_v and _df_v not in ("nan", "None", "—"):
                         if _df_v[:10] <= _dp_v[:10]:
                             _gn_prazo += 1
@@ -2007,10 +2155,10 @@ with tab_gov:
             st.metric("Competências Fechadas", f"{_gn_conc}/{_gn_total}")
         with _gk2:
             st.metric("Tempo Médio de Fechamento", _gmed_str,
-                      help="Média de dias do dia 12 até a conclusão (apenas registros Concluídos)")
+                      help=f"Média de dias do dia {DB.DIA_INICIO_TRATAMENTO} até a conclusão (apenas registros Concluídos)")
         with _gk3:
             st.metric("Fechamentos no Prazo", f"{_gn_prazo}/{_gn_conc}",
-                      help="Concluídos até o dia 21 do mês seguinte à competência")
+                      help=f"Concluídos até o dia {DB.DIA_PRAZO_FECHAMENTO} do mesmo mês da competência")
         with _gk4:
             st.metric("Última Concluída", _gult_str)
 
@@ -2026,16 +2174,18 @@ with tab_gov:
             )
             if not _chart_hfp.empty:
                 _sec("Desempenho", "Tempo de Fechamento por Competência")
+                _meta_hfp = DB.meta_dias_fechamento()  # dia 12 (início) → dia 24 (prazo formal)
                 _bar_cores_hfp = []
                 for _dv in _chart_hfp["dias_para_fechamento"]:
                     try:
                         _dv_n = float(_dv)
                         _bar_cores_hfp.append(
-                            C["green"] if _dv_n <= 10 else C["amber"] if _dv_n <= 15 else C["red"]
+                            C["green"] if _dv_n <= _meta_hfp else C["amber"] if _dv_n <= _meta_hfp + 5 else C["red"]
                         )
                     except Exception:
                         _bar_cores_hfp.append(C["txt3"])
-                _chart_labels_hfp = [_fmt_comp_gov(str(x)) for x in _chart_hfp["competencia"]]
+                _chart_labels_hfp = [_fmt_comp_gov(
+                    str(x)) for x in _chart_hfp["competencia"]]
                 _fig_dias = go.Figure()
                 _fig_dias.add_trace(go.Bar(
                     x=_chart_labels_hfp,
@@ -2046,17 +2196,18 @@ with tab_gov:
                     name="Dias",
                 ))
                 _fig_dias.add_hline(
-                    y=10,
+                    y=_meta_hfp,
                     line_dash="dot",
                     line_color=C["green"],
                     line_width=1.5,
-                    annotation_text="Meta 10d",
+                    annotation_text=f"Meta {_meta_hfp}d",
                     annotation_position="top right",
                     annotation_font_color=C["green"],
                     annotation_font_size=10,
                 )
                 _fig_dias.update_layout(**_chart(260), yaxis_title="Dias")
-                st.plotly_chart(_fig_dias, config={"displayModeBar": False}, width="stretch")
+                st.plotly_chart(_fig_dias, config={
+                                "displayModeBar": False}, width="stretch")
 
         st.markdown("---")
 
@@ -2073,12 +2224,13 @@ with tab_gov:
         _ghrows = ""
         for _gi, (_, _gr) in enumerate(_hfp.iterrows()):
             _gbbg = C["bg_card"] if _gi % 2 == 0 else C["bg_row"]
-            _gcomp   = _fmt_comp_gov(str(_gr.get("competencia", "—")))
+            _gcomp = _fmt_comp_gov(str(_gr.get("competencia", "—")))
             _ginicio = _fmt_data_br(_gr.get("data_inicio_tratamento"))
-            _gfech   = _fmt_data_br(_gr.get("data_fechamento"))
-            _gdias   = _gr.get("dias_para_fechamento")
+            _gfech = _fmt_data_br(_gr.get("data_fechamento"))
+            _gdias = _gr.get("dias_para_fechamento")
             try:
-                _gdias_s = str(int(float(_gdias))) + "d" if _gdias not in (None, "", "None", "nan") else "—"
+                _gdias_s = str(int(float(_gdias))) + \
+                    "d" if _gdias not in (None, "", "None", "nan") else "—"
             except Exception:
                 _gdias_s = "—"
             _gtdiv = int(float(_gr.get("total_divergencias") or 0))
@@ -2086,7 +2238,7 @@ with tab_gov:
             _gtfil = int(float(_gr.get("total_filiais") or 0))
             _gpend = int(float(_gr.get("pendencias_remanescentes") or 0))
             _gresp = str(_gr.get("responsavel") or "—")
-            _gst   = str(_gr.get("status") or "Aberto")
+            _gst = str(_gr.get("status") or "Aberto")
             _gst_cor = (C["green"] if _gst == "Concluído"
                         else C["amber"] if _gst == "Em Tratamento"
                         else C["txt3"])
@@ -2149,8 +2301,10 @@ with tab_gov:
             "observacoes":              "Observações",
         }
         _gexp_df = _hfp[[c for c in _gexp_map if c in _hfp.columns]].copy()
-        _gexp_df.rename(columns={k: v for k, v in _gexp_map.items() if k in _gexp_df.columns}, inplace=True)
-        _gcsv = _gexp_df.to_csv(index=False, encoding="utf-8-sig").encode("utf-8-sig")
+        _gexp_df.rename(columns={k: v for k, v in _gexp_map.items(
+        ) if k in _gexp_df.columns}, inplace=True)
+        _gcsv = _gexp_df.to_csv(
+            index=False, encoding="utf-8-sig").encode("utf-8-sig")
         _ge1, _ge2 = st.columns([3, 1])
         with _ge2:
             st.download_button(
@@ -2158,14 +2312,15 @@ with tab_gov:
                 _gcsv,
                 f"fechamentos_{datetime.now().strftime('%Y%m%d_%H%M')}.csv",
                 "text/csv",
-                use_container_width=True,
+                width="stretch",
             )
 
         st.markdown("---")
 
         # ── Formulário: Registrar / Atualizar Fechamento ─────────────────
         _sec("Registro Manual", "Registrar ou Atualizar Fechamento")
-        _comps_disp = sorted(_hfp["competencia"].dropna().unique(), reverse=True)
+        _comps_disp = sorted(
+            _hfp["competencia"].dropna().unique(), reverse=True)
         with st.form("form_fechamento_ponto", clear_on_submit=True):
             _fc1, _fc2 = st.columns(2)
             with _fc1:
@@ -2200,20 +2355,21 @@ with tab_gov:
                 key="form_fech_obs",
             )
             _fsubmit = st.form_submit_button(
-                "Salvar Fechamento", use_container_width=True, type="primary"
+                "Salvar Fechamento", width="stretch", type="primary"
             )
 
         if _fsubmit and _comps_disp:
             try:
                 _fdados = DB.calcular_fechamento_competencia(_fcomp)
-                _fdados["responsavel"]   = _fresp or None
-                _fdados["status"]        = _fstatus
-                _fdados["observacoes"]   = _fobs or None
+                _fdados["responsavel"] = _fresp or None
+                _fdados["status"] = _fstatus
+                _fdados["observacoes"] = _fobs or None
                 if _fdata:
                     _fdados["data_fechamento"] = str(_fdata)
                 DB.salvar_historico_fechamento(_fdados, apenas_sync=False)
                 st.cache_data.clear()
-                st.success(f"✓ Fechamento de {_fmt_comp_gov(_fcomp)} registrado com status '{_fstatus}'.")
+                st.success(
+                    f"✓ Fechamento de {_fmt_comp_gov(_fcomp)} registrado com status '{_fstatus}'.")
                 st.rerun()
             except Exception as _fe:
                 st.error(f"Erro ao salvar: {_fe}")
@@ -2302,8 +2458,8 @@ with tab_imp:
 
         # ── Fonte do arquivo ──────────────────────────────────────────────
         fonte_bytes: bytes | None = None
-        fonte_path:  str   | None = None
-        fonte_nome:  str          = ""
+        fonte_path:  str | None = None
+        fonte_nome:  str = ""
 
         if metodo_entrada == "📤  Upload":
             arquivo_up = st.file_uploader(
@@ -2313,7 +2469,7 @@ with tab_imp:
             )
             if arquivo_up is not None:
                 fonte_bytes = arquivo_up.read()
-                fonte_nome  = arquivo_up.name
+                fonte_nome = arquivo_up.name
 
         else:  # Caminho no computador
             col_path, col_btn = st.columns([5, 1])
@@ -2326,8 +2482,9 @@ with tab_imp:
                     key="imp_caminho_txt",
                 )
             with col_btn:
-                st.markdown("<div style='height:28px'></div>", unsafe_allow_html=True)
-                if st.button("Procurar...", key="imp_browse", use_container_width=True):
+                st.markdown("<div style='height:28px'></div>",
+                            unsafe_allow_html=True)
+                if st.button("Procurar...", key="imp_browse", width="stretch"):
                     try:
                         import tkinter as _tk
                         from tkinter import filedialog as _fd
@@ -2351,7 +2508,8 @@ with tab_imp:
                             "Digite o caminho completo manualmente no campo acima."
                         )
 
-            caminho_final = (st.session_state.get("imp_caminho_manual") or caminho_digitado or "").strip().strip('"').strip("'")
+            caminho_final = (st.session_state.get(
+                "imp_caminho_manual") or caminho_digitado or "").strip().strip('"').strip("'")
             if caminho_final:
                 if os.path.isfile(caminho_final):
                     fonte_path = caminho_final
@@ -2378,7 +2536,8 @@ with tab_imp:
             if fonte_bytes is not None:
                 _hsh = _hl.md5(fonte_bytes[:4096]).hexdigest()[:10]
             else:
-                _hsh = _hl.md5((str(os.path.getmtime(fonte_path)) + fonte_path).encode()).hexdigest()[:10]
+                _hsh = _hl.md5((str(os.path.getmtime(fonte_path)) +
+                               fonte_path).encode()).hexdigest()[:10]
             cache_key = f"{fonte_nome}_{_hsh}_{tipo_opcao}_{linha_header_imp}_{mes_override_imp}"
 
             if st.session_state.get("_imp_cache_key") != cache_key:
@@ -2391,16 +2550,16 @@ with tab_imp:
                             linha_header=int(linha_header_imp),
                             mes_override=mes_override_imp.strip() or None,
                         )
-                        st.session_state["_imp_retornos"]  = retornos_lidos
+                        st.session_state["_imp_retornos"] = retornos_lidos
                         st.session_state["_imp_cache_key"] = cache_key
-                        st.session_state["_imp_aplicado"]  = False
+                        st.session_state["_imp_aplicado"] = False
                     except Exception as _ex:
                         st.error(f"Erro ao ler o arquivo: {_ex}")
-                        st.session_state["_imp_retornos"]  = []
+                        st.session_state["_imp_retornos"] = []
                         st.session_state["_imp_cache_key"] = cache_key
 
             retornos_lidos = st.session_state.get("_imp_retornos", [])
-            com_retorno = [r for r in retornos_lidos if     r["respondeu"]]
+            com_retorno = [r for r in retornos_lidos if r["respondeu"]]
             sem_retorno = [r for r in retornos_lidos if not r["respondeu"]]
 
             st.markdown("---")
@@ -2417,9 +2576,14 @@ with tab_imp:
             else:
                 # KPIs
                 pv1, pv2, pv3 = st.columns(3)
-                with pv1: st.metric("Total de filiais", len(retornos_lidos))
-                with pv2: st.metric("Com retorno — serão atualizadas", len(com_retorno))
-                with pv3: st.metric("Sem retorno — não serão alteradas", len(sem_retorno))
+                with pv1:
+                    st.metric("Total de filiais", len(retornos_lidos))
+                with pv2:
+                    st.metric("Com retorno — serão atualizadas",
+                              len(com_retorno))
+                with pv3:
+                    st.metric("Sem retorno — não serão alteradas",
+                              len(sem_retorno))
 
                 # Tabela com retorno
                 if com_retorno:
@@ -2430,7 +2594,8 @@ with tab_imp:
                     )
                     rows_com = ""
                     for r in com_retorno:
-                        pct = int(r["linhas_coloridas"] / max(r["linhas_total"], 1) * 100)
+                        pct = int(r["linhas_coloridas"] /
+                                  max(r["linhas_total"], 1) * 100)
                         rows_com += (
                             f'<tr>'
                             f'<td style="padding:8px 16px;border-bottom:1px solid {C["border"]};'
@@ -2442,7 +2607,7 @@ with tab_imp:
                             f'{r["linhas_coloridas"]}/{r["linhas_total"]} colaboradores</td>'
                             f'<td style="padding:8px 16px;border-bottom:1px solid {C["border"]};">'
                             f'<div style="height:6px;width:100%;background:{C["border"]};border-radius:3px;overflow:hidden;">'
-                            f'<div style="height:100%;width:{max(4,pct)}%;background:{C["green"]};border-radius:3px;opacity:.85;"></div>'
+                            f'<div style="height:100%;width:{max(4, pct)}%;background:{C["green"]};border-radius:3px;opacity:.85;"></div>'
                             f'</div></td>'
                             f'<td style="padding:8px 16px;border-bottom:1px solid {C["border"]};'
                             f'color:{C["txt3"]};font-size:.78rem;">{r["tipo"]}</td>'
@@ -2502,7 +2667,17 @@ with tab_imp:
                         f"✓ {res.get('atualizados', 0)} filial(is) marcada(s) como Respondido."
                     )
                     if res.get("ignorados"):
-                        st.info(f"{res['ignorados']} filial(is) não encontrada(s) no banco (sem envio prévio para esse mês).")
+                        nao_encontradas = [
+                            d for d in res.get("detalhes", [])
+                            if not d.get("ok") and d.get("respondeu")
+                        ]
+                        st.info(
+                            f"{res['ignorados']} filial(is) não encontrada(s) no banco (sem envio prévio para esse mês)."
+                            + (
+                                " — " + ", ".join(f"{d['sigla']}/{d['mes']}" for d in nao_encontradas)
+                                if nao_encontradas else ""
+                            )
+                        )
                     if res.get("erros"):
                         for e in res["erros"]:
                             st.error(f"Erro: {e}")
@@ -2516,22 +2691,23 @@ with tab_imp:
                         if st.button(
                             f"Aplicar — marcar {len(com_retorno)} filial(is) como Respondido",
                             type="primary",
-                            use_container_width=True,
+                            width="stretch",
                             key="imp_aplicar",
                         ):
                             with st.spinner("Atualizando banco de dados..."):
                                 resultado = aplicar_retornos(com_retorno)
                             st.session_state["_imp_resultado"] = resultado
-                            st.session_state["_imp_aplicado"]  = True
+                            st.session_state["_imp_aplicado"] = True
                             st.cache_data.clear()
                             st.rerun()
                     with ba2:
-                        if st.button("Cancelar", use_container_width=True, key="imp_cancelar"):
+                        if st.button("Cancelar", width="stretch", key="imp_cancelar"):
                             for k in ("_imp_retornos", "_imp_cache_key", "_imp_aplicado", "_imp_resultado"):
                                 st.session_state.pop(k, None)
                             st.rerun()
                 else:
-                    st.info("Nenhuma filial com colaboradores coloridos. Pinte as linhas no Excel e reprocesse.")
+                    st.info(
+                        "Nenhuma filial com colaboradores coloridos. Pinte as linhas no Excel e reprocesse.")
 
 
 # ── Rodapé ────────────────────────────────────────────────────────────────────

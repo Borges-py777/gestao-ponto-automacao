@@ -48,6 +48,7 @@ Projeto/relatorio_*.htm
 # Logs
 *.log
 *.txt
+!requirements.txt
 Projeto/log_erros.txt
 logs/
 

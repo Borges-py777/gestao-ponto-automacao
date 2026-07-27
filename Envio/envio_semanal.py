@@ -17,8 +17,9 @@ from utils import (  # type: ignore[import-untyped]
     selecionar_pasta, selecionar_arquivo,
     ler_mapeamento_emails, extrair_sigla_do_arquivo, listar_arquivos_pasta,
     salvar_historico, carregar_historico,
-    alertas_pendentes, periodo_semanal_atual,
+    alertas_pendentes,
     executar_lote_envios, abrir_relatorio,
+    separar_grupos_cdpa, gerar_excel_grupo,
 )
 import os
 import sys
@@ -167,12 +168,42 @@ def contar_divergencias_excel(caminho_arquivo: str, sigla: str | None = None) ->
                 str(r[col_ocorr]).strip() for r in dados if r[col_ocorr] is not None
             ).most_common())
 
-        return {
+        resultado = {
             "qtd_divergencias": len(dados),
             "aba_lida":         aba_escolhida,
             "por_tipo":         por_tipo,
             "codigo_filial":    codigo_filial,
         }
+
+        # Colaboradores de outras filiais lotados no CNPJ da CDPA: separa por
+        # COD.DEPT e gera um Excel filtrado por filial real (se aplicável).
+        cabecalho_lower = [str(v).strip().lower() if v is not None else ""
+                            for v in cabecalho]
+        grupos_linhas = separar_grupos_cdpa(
+            todas_linhas, idx_cab, cabecalho_lower, col_filial, codigo_filial)
+        if grupos_linhas:
+            grupos = {}
+            for sigla_grupo, linhas_grupo in grupos_linhas.items():
+                nome_gerado = gerar_excel_grupo(
+                    caminho_arquivo, todas_linhas, idx_cab, linhas_grupo, sigla_grupo)
+                por_tipo_grupo = {}
+                if col_ocorr is not None:
+                    por_tipo_grupo = dict(Counter(
+                        str(r[col_ocorr]).strip() for r in linhas_grupo if r[col_ocorr] is not None
+                    ).most_common())
+                grupos[sigla_grupo] = {
+                    "qtd_divergencias": len(linhas_grupo),
+                    "aba_lida":         aba_escolhida,
+                    "por_tipo":         por_tipo_grupo,
+                    "arquivo":          nome_gerado,
+                }
+            # Linhas de outras filiais foram redistribuídas para `grupos` —
+            # o topo do resultado passa a refletir só o que sobrou da CDPA.
+            resultado["qtd_divergencias"] = grupos.get("CDPA", {}).get("qtd_divergencias", 0)
+            resultado["por_tipo"] = grupos.get("CDPA", {}).get("por_tipo", {})
+            resultado["grupos"] = grupos
+
+        return resultado
 
     except ImportError:
         registrar_log("openpyxl não instalado. Execute: pip install openpyxl")
@@ -456,10 +487,17 @@ def executar_envio_semanal():
 
     data_inicio = datetime.now().strftime("%Y-%m-%d %H:%M")
 
-    padrao = periodo_semanal_atual()
+    # Descobre automaticamente o ciclo de fechamento vigente (12 do mês
+    # anterior → 11 do mês da competência) a partir da data de hoje. Tanto o
+    # envio parcial (início do ciclo) quanto o consolidado (fim do ciclo)
+    # caem na mesma competência, então ambos sobrescrevem o mesmo ciclo no banco.
+    padrao = DB.competencia_do_ciclo_atual()
+    ciclo_padrao = DB.calcular_ciclo_fechamento(padrao).get("ciclo_fechamento") or padrao
     periodo = input(
-        f"  📅 Período de referência [{padrao}]: ").strip() or padrao
-    print(f"  ✅ Período: {periodo}")
+        f"  📅 Competência do ciclo de fechamento [{padrao} | {ciclo_padrao}]: "
+    ).strip() or padrao
+    ciclo_atual = DB.calcular_ciclo_fechamento(periodo).get("ciclo_fechamento") or "—"
+    print(f"  ✅ Competência: {periodo}  (ciclo: {ciclo_atual})")
 
     prazo_previsto = None
     print()
@@ -521,6 +559,7 @@ def executar_envio_semanal():
 
     # Lê divergências dos Excels
     print(f"\n  🔍 Lendo divergências dos Excels...")
+    envios_lidos = []
     for envio in envios:
         caminho = os.path.join(pasta, envio["arquivo"])
         resultado = contar_divergencias_excel(caminho, sigla=envio["sigla"])
@@ -541,6 +580,38 @@ def executar_envio_semanal():
 
         envio["periodo_referencia"] = periodo
         envio["tipo_envio"] = "semanal"
+
+        grupos = (resultado or {}).get("grupos")
+        if not grupos:
+            envios_lidos.append(envio)
+            continue
+
+        # Colaboradores de outras filiais lotados no CNPJ da CDPA (COD.DEPT):
+        # substitui a entrada única da CDPA por uma entrada por filial real.
+        print(f"     ↳ COD.DEPT detectado — dividindo em {len(grupos)} filial(is) real(is):")
+        for sigla_grupo, dados_grupo in grupos.items():
+            if sigla_grupo not in mapeamento:
+                nao_encontrados.append(
+                    {"arquivo": dados_grupo["arquivo"], "sigla": sigla_grupo})
+                print(f"       ⚠️  {sigla_grupo:10} → sem e-mail no mapeamento (não enviado)")
+                continue
+            emails_grupo = mapeamento[sigla_grupo]
+            envios_lidos.append({
+                "arquivo":            dados_grupo["arquivo"],
+                "sigla":              sigla_grupo,
+                "email":              emails_grupo[0],
+                "emails":             emails_grupo,
+                "qtd_divergencias":   dados_grupo["qtd_divergencias"],
+                "aba_lida":           dados_grupo["aba_lida"],
+                "por_tipo":           dados_grupo["por_tipo"],
+                "periodo_referencia": periodo,
+                "tipo_envio":         "semanal",
+            })
+            print(
+                f"       📊 {sigla_grupo:10} → {dados_grupo['qtd_divergencias']:>4} divergências "
+                f"(arquivo: {dados_grupo['arquivo']})")
+
+    envios = envios_lidos
 
     # Confirma lista
     print(f"\n  ✅ {len(envios)} envio(s) prontos:")

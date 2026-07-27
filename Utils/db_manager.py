@@ -1,7 +1,12 @@
 ﻿"""
 db_manager.py
 ─────────────────────────────────────────────────────────────────────────────
-Gerenciador do banco de dados SQLite — gestao_ponto.db
+Gerenciador do banco de dados — PostgreSQL (Supabase), via database.py.
+
+Fonte de verdade em produção: Postgres (conexão lida de DATABASE_URL).
+O sqlite3 ainda aparece neste arquivo só na seção de BACKUP AUTOMÁTICO
+legada, que opera sobre uma cópia local opcional (Data/gestao_ponto.db) —
+não é mais o banco usado pelas funções de leitura/gravação abaixo.
 
 Tabelas:
   • envios_divergencias  — histórico mensal de divergências de ponto
@@ -29,14 +34,20 @@ By: LuCa$
 """
 
 import os
+import re
 import json
-import sqlite3
+import sqlite3   # usado só pela seção legada de BACKUP AUTOMÁTICO (cópia local)
 import shutil
 import threading
-from contextlib import contextmanager
 from datetime import datetime, timedelta
 
+from database import get_connection, SqlConnection
+
+# Formato de competência aceito para cálculo de ciclo: 'AAAA-MM'
+_COMPETENCIA_RE = re.compile(r"^\d{4}-\d{2}$")
+
 # ── Localiza a pasta Data/ percorrendo a árvore até encontrá-la ──────────────
+# (usado apenas pela cópia local legada de backup, não pelo banco em si)
 _UTILS_DIR = os.path.dirname(os.path.abspath(__file__))
 
 def _encontrar_root(inicio: str, marcador: str = "Data") -> str:
@@ -61,24 +72,10 @@ _lock = threading.Lock()
 
 
 # =============================================================================
-# 🔌 CONEXÃO
+# 🔌 CONEXÃO — Postgres (Supabase), via database.py
 # =============================================================================
 
-@contextmanager
-def _conn():
-    """Context manager que abre, comita e fecha a conexão com segurança."""
-    con = sqlite3.connect(DB_PATH, timeout=10, check_same_thread=False)
-    con.row_factory = sqlite3.Row          # resultados como dicionários
-    con.execute("PRAGMA journal_mode=WAL")  # permite leitura concorrente
-    con.execute("PRAGMA foreign_keys=ON")
-    try:
-        yield con
-        con.commit()
-    except Exception:
-        con.rollback()
-        raise
-    finally:
-        con.close()
+_conn = get_connection
 
 
 # =============================================================================
@@ -91,8 +88,9 @@ def criar_tabelas():
         con.executescript("""
         -- ── Divergências de Ponto ──────────────────────────────────────────
         CREATE TABLE IF NOT EXISTS envios_divergencias (
-            id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+            id                  SERIAL  PRIMARY KEY,
             mes_referencia      TEXT    NOT NULL,          -- '2026-06'
+            ciclo_fechamento    TEXT,                      -- '12/07/2026 a 11/08/2026'
             sigla               TEXT    NOT NULL,          -- 'MTZ'
             email               TEXT,
             arquivo             TEXT,
@@ -109,13 +107,13 @@ def criar_tabelas():
             tentativas          INTEGER DEFAULT 1,
             erro                TEXT,
             observacoes         TEXT,
-            gravado_em          TEXT    DEFAULT (strftime('%Y-%m-%d %H:%M', 'now', 'localtime')),
+            gravado_em          TEXT    DEFAULT (to_char(now() AT TIME ZONE 'America/Sao_Paulo', 'YYYY-MM-DD HH24:MI')),
             UNIQUE(mes_referencia, sigla)                  -- 1 registro por filial/mês
         );
 
         -- ── Faltas ──────────────────────────────────────────────────────────
         CREATE TABLE IF NOT EXISTS envios_faltas (
-            id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+            id                  SERIAL  PRIMARY KEY,
             mes_referencia      TEXT    NOT NULL,          -- '2026-06'
             sigla               TEXT    NOT NULL,          -- 'MTZ'
             email               TEXT,
@@ -131,13 +129,13 @@ def criar_tabelas():
             tentativas          INTEGER DEFAULT 1,
             erro                TEXT,
             observacoes         TEXT,
-            gravado_em          TEXT    DEFAULT (strftime('%Y-%m-%d %H:%M', 'now', 'localtime')),
+            gravado_em          TEXT    DEFAULT (to_char(now() AT TIME ZONE 'America/Sao_Paulo', 'YYYY-MM-DD HH24:MI')),
             UNIQUE(mes_referencia, sigla)                  -- 1 registro por filial/mês
         );
 
         -- ── Resumo Mensal ────────────────────────────────────────────────────
         CREATE TABLE IF NOT EXISTS resumo_mensal (
-            id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+            id                  SERIAL  PRIMARY KEY,
             mes_referencia      TEXT    NOT NULL,
             tipo                TEXT    NOT NULL,          -- 'divergencias' ou 'faltas'
             total_filiais       INTEGER DEFAULT 0,
@@ -145,7 +143,7 @@ def criar_tabelas():
             filiais_responderam INTEGER DEFAULT 0,
             filiais_pendentes   INTEGER DEFAULT 0,
             filiais_concluidas  INTEGER DEFAULT 0,
-            gerado_em           TEXT    DEFAULT (strftime('%Y-%m-%d %H:%M', 'now', 'localtime')),
+            gerado_em           TEXT    DEFAULT (to_char(now() AT TIME ZONE 'America/Sao_Paulo', 'YYYY-MM-DD HH24:MI')),
             UNIQUE(mes_referencia, tipo)
         );
 
@@ -159,7 +157,7 @@ def criar_tabelas():
 
         -- ── Fechamentos (Painel de Governança) ──────────────────────────────
         CREATE TABLE IF NOT EXISTS fechamentos (
-            id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+            id                  SERIAL  PRIMARY KEY,
             competencia         TEXT    NOT NULL,          -- '2026-06'
             tipo                TEXT    NOT NULL,          -- 'divergencias' | 'faltas'
             responsavel         TEXT,
@@ -171,12 +169,12 @@ def criar_tabelas():
             filiais_processadas INTEGER DEFAULT 0,
             total_ocorrencias   INTEGER DEFAULT 0,
             observacoes         TEXT,
-            gravado_em          TEXT    DEFAULT (strftime('%Y-%m-%d %H:%M', 'now', 'localtime'))
+            gravado_em          TEXT    DEFAULT (to_char(now() AT TIME ZONE 'America/Sao_Paulo', 'YYYY-MM-DD HH24:MI'))
         );
 
         -- ── Histórico de Indicadores (série temporal gerencial) ──────────────
         CREATE TABLE IF NOT EXISTS historico_indicadores (
-            id                       INTEGER PRIMARY KEY AUTOINCREMENT,
+            id                       SERIAL  PRIMARY KEY,
             competencia              TEXT    NOT NULL,     -- '2026-06'
             tipo                     TEXT    NOT NULL,     -- 'divergencias' | 'faltas'
             total_envios             INTEGER DEFAULT 0,
@@ -193,7 +191,7 @@ def criar_tabelas():
             data_fechamento          TEXT,
             dias_atraso              INTEGER,              -- negativo = antecipado
             dentro_prazo             INTEGER,              -- 0/1
-            gravado_em               TEXT    DEFAULT (strftime('%Y-%m-%d %H:%M', 'now', 'localtime')),
+            gravado_em               TEXT    DEFAULT (to_char(now() AT TIME ZONE 'America/Sao_Paulo', 'YYYY-MM-DD HH24:MI')),
             UNIQUE(competencia, tipo)
         );
 
@@ -204,12 +202,12 @@ def criar_tabelas():
 
         -- ── Histórico de Fechamentos de Ponto (Auditoria) ───────────────────
         CREATE TABLE IF NOT EXISTS historico_fechamentos_ponto (
-            id                       INTEGER PRIMARY KEY AUTOINCREMENT,
+            id                       SERIAL  PRIMARY KEY,
             competencia              TEXT    NOT NULL UNIQUE,   -- '2026-06'
             data_inicio_tratamento   TEXT,                      -- dia 12 do mês
             data_fechamento          TEXT,                      -- quando concluiu (manual)
             dias_para_fechamento     INTEGER,                   -- data_fechamento - data_inicio
-            prazo_previsto           TEXT,                      -- dia 21 do mês seguinte
+            prazo_previsto           TEXT,                      -- dia 24 do mesmo mês da competência
             total_divergencias       INTEGER DEFAULT 0,
             total_faltas             INTEGER DEFAULT 0,
             total_filiais            INTEGER DEFAULT 0,
@@ -217,8 +215,8 @@ def criar_tabelas():
             responsavel              TEXT,                      -- manual
             status                   TEXT    DEFAULT 'Aberto', -- Aberto|Em Tratamento|Concluído
             observacoes              TEXT,                      -- manual
-            gravado_em               TEXT    DEFAULT (strftime('%Y-%m-%d %H:%M', 'now', 'localtime')),
-            atualizado_em            TEXT    DEFAULT (strftime('%Y-%m-%d %H:%M', 'now', 'localtime'))
+            gravado_em               TEXT    DEFAULT (to_char(now() AT TIME ZONE 'America/Sao_Paulo', 'YYYY-MM-DD HH24:MI')),
+            atualizado_em            TEXT    DEFAULT (to_char(now() AT TIME ZONE 'America/Sao_Paulo', 'YYYY-MM-DD HH24:MI'))
         );
 
         CREATE INDEX IF NOT EXISTS idx_hfp_comp   ON historico_fechamentos_ponto(competencia);
@@ -226,35 +224,51 @@ def criar_tabelas():
         """)
 
     # Migração: adiciona colunas de validação ao ciclo de divergências
+    # (ADD COLUMN IF NOT EXISTS é nativo do Postgres — dispensa o try/except
+    # que o SQLite exigia, e evita abortar a transação numa reexecução)
     with _conn() as con:
-        for _col_sql in [
-            "ALTER TABLE envios_divergencias ADD COLUMN validado       INTEGER DEFAULT 0",
-            "ALTER TABLE envios_divergencias ADD COLUMN data_validacao TEXT",
-        ]:
-            try:
-                con.execute(_col_sql)
-            except Exception:
-                pass  # coluna já existe — seguro ignorar
+        con.execute("ALTER TABLE envios_divergencias ADD COLUMN IF NOT EXISTS validado       INTEGER DEFAULT 0")
+        con.execute("ALTER TABLE envios_divergencias ADD COLUMN IF NOT EXISTS data_validacao TEXT")
+
+    # Migração: coluna ciclo_fechamento (texto legível '12/07/2026 a 11/08/2026')
+    # + backfill retroativo a partir de mes_referencia para registros antigos
+    with _conn() as con:
+        con.execute("ALTER TABLE envios_divergencias ADD COLUMN IF NOT EXISTS ciclo_fechamento TEXT")
+
+        pendentes = con.execute(
+            "SELECT DISTINCT mes_referencia FROM envios_divergencias WHERE ciclo_fechamento IS NULL"
+        ).fetchall()
+        for _row in pendentes:
+            _mes_ref = _row["mes_referencia"]
+            if not _COMPETENCIA_RE.match(_mes_ref or ""):
+                continue  # formato antigo/legado (ex: semana ISO) — não dá para derivar o ciclo
+            _ciclo = calcular_ciclo_fechamento(_mes_ref)["ciclo_fechamento"]
+            if _ciclo:
+                con.execute(
+                    "UPDATE envios_divergencias SET ciclo_fechamento = ? "
+                    "WHERE mes_referencia = ? AND ciclo_fechamento IS NULL",
+                    (_ciclo, _mes_ref)
+                )
+
+        # Índice criado só agora — garante que a coluna já existe (tabelas
+        # antigas só ganham a coluna pelo ALTER TABLE acima).
+        con.execute("CREATE INDEX IF NOT EXISTS idx_div_ciclo ON envios_divergencias(ciclo_fechamento)")
 
     # Migração: período do ciclo de ponto (12/mês anterior → 11/mês atual)
     with _conn() as con:
-        for _col_sql in [
-            "ALTER TABLE historico_fechamentos_ponto ADD COLUMN data_inicio_periodo TEXT",
-            "ALTER TABLE historico_fechamentos_ponto ADD COLUMN data_fim_periodo    TEXT",
-        ]:
-            try:
-                con.execute(_col_sql)
-            except Exception:
-                pass  # coluna já existe — seguro ignorar
+        con.execute("ALTER TABLE historico_fechamentos_ponto ADD COLUMN IF NOT EXISTS data_inicio_periodo TEXT")
+        con.execute("ALTER TABLE historico_fechamentos_ponto ADD COLUMN IF NOT EXISTS data_fim_periodo    TEXT")
         # Retroativamente preenche registros existentes via SQL puro
+        # PRINTF é específico do SQLite — vira LPAD no Postgres, e os
+        # inteiros precisam de ::text explícito antes do ||
         con.execute("""
             UPDATE historico_fechamentos_ponto
             SET
                 data_inicio_periodo = CASE
                     WHEN CAST(SUBSTR(competencia, 6, 2) AS INTEGER) = 1
-                    THEN (CAST(SUBSTR(competencia, 1, 4) AS INTEGER) - 1) || '-12-12'
+                    THEN (CAST(SUBSTR(competencia, 1, 4) AS INTEGER) - 1)::text || '-12-12'
                     ELSE SUBSTR(competencia, 1, 4) || '-'
-                         || PRINTF('%02d', CAST(SUBSTR(competencia, 6, 2) AS INTEGER) - 1)
+                         || LPAD((CAST(SUBSTR(competencia, 6, 2) AS INTEGER) - 1)::text, 2, '0')
                          || '-12'
                 END,
                 data_fim_periodo = competencia || '-11'
@@ -269,7 +283,21 @@ def criar_tabelas():
 def salvar_divergencias(envios: list[dict]) -> int:
     """
     Salva lista de envios de divergências no banco.
-    Se a filial já existe no mês, atualiza (INSERT OR REPLACE).
+
+    Regra de negócio — sobrescrita por ciclo de fechamento:
+    cada Excel enviado representa o ciclo de fechamento (ex.: 12/07 a 11/08,
+    identificado pela competência 'periodo_referencia' em formato 'AAAA-MM').
+    O ciclo_fechamento (texto '12/07/2026 a 11/08/2026') é sempre recalculado
+    a partir dessa competência — nunca digitado à mão — para que o envio
+    parcial do início do ciclo e o envio consolidado do fim do ciclo caiam
+    exatamente na mesma chave.
+
+    Antes de gravar, todos os registros antigos do(s) mesmo(s) ciclo(s)
+    presentes em `envios` são apagados (DELETE por mes_referencia + ciclo_
+    fechamento), e só então os novos dados são inseridos — tudo dentro de uma
+    única transação (BEGIN/COMMIT): se o INSERT falhar, o rollback restaura
+    os dados antigos do ciclo, sem afetar ciclos anteriores.
+
     Retorna quantidade de registros gravados.
     """
     if not envios:
@@ -279,21 +307,47 @@ def salvar_divergencias(envios: list[dict]) -> int:
     fazer_backup()   # 1x por dia, silencioso
     gravados = 0
 
+    # Pré-computa (mes_referencia, ciclo_fechamento) de cada envio a partir da
+    # competência — garante que o rótulo do ciclo nunca seja digitado à mão.
+    # Não muta os dicts de entrada: guarda em lista paralela a `envios`.
+    def _chave_ciclo(e: dict) -> tuple[str, str | None]:
+        mes = e.get("periodo_referencia") or _extrair_mes(e.get("data_envio", ""))
+        ciclo = calcular_ciclo_fechamento(mes)["ciclo_fechamento"] or None
+        return mes, ciclo
+
+    chaves = [_chave_ciclo(e) for e in envios]
+
+    # Ciclo(s) de fechamento presentes neste lote (normalmente só 1)
+    ciclos = sorted(set(chaves))
+
     with _lock:
         with _conn() as con:
-            for e in envios:
-                mes = e.get("periodo_referencia") or _extrair_mes(e.get("data_envio", ""))
+            con.execute("BEGIN")
+
+            # Sobrescrita: remove os registros antigos do(s) ciclo(s) de
+            # fechamento antes de inserir os novos dados lidos do Excel.
+            # Filtra por mes_referencia E ciclo_fechamento — evita que dois
+            # ciclos com o mesmo rótulo dd/mm em anos diferentes colidam.
+            for mes_ref, ciclo_fech in ciclos:
+                con.execute(
+                    "DELETE FROM envios_divergencias "
+                    "WHERE mes_referencia = ? AND (ciclo_fechamento = ? OR ? IS NULL)",
+                    (mes_ref, ciclo_fech, ciclo_fech)
+                )
+
+            for e, (mes_ref, ciclo_fech) in zip(envios, chaves):
                 por_tipo_json = json.dumps(e.get("por_tipo") or {}, ensure_ascii=False)
 
                 con.execute("""
                     INSERT INTO envios_divergencias
-                        (mes_referencia, sigla, email, arquivo, data_envio,
+                        (mes_referencia, ciclo_fechamento, sigla, email, arquivo, data_envio,
                          qtd_divergencias, por_tipo, aba_lida,
                          status_envio, status_final,
                          respondeu, ajustado, data_resposta, data_ajuste,
                          tentativas, erro, observacoes)
-                    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                     ON CONFLICT(mes_referencia, sigla) DO UPDATE SET
+                        ciclo_fechamento = excluded.ciclo_fechamento,
                         email            = excluded.email,
                         arquivo          = excluded.arquivo,
                         data_envio       = excluded.data_envio,
@@ -308,9 +362,10 @@ def salvar_divergencias(envios: list[dict]) -> int:
                         data_ajuste      = excluded.data_ajuste,
                         tentativas       = excluded.tentativas,
                         erro             = excluded.erro,
-                        gravado_em       = strftime('%Y-%m-%d %H:%M', 'now', 'localtime')
+                        gravado_em       = to_char(now() AT TIME ZONE 'America/Sao_Paulo', 'YYYY-MM-DD HH24:MI')
                 """, (
-                    mes,
+                    mes_ref,
+                    ciclo_fech,
                     e.get("sigla", ""),
                     e.get("email", ""),
                     e.get("arquivo", ""),
@@ -330,9 +385,60 @@ def salvar_divergencias(envios: list[dict]) -> int:
                 ))
                 gravados += 1
 
-            _atualizar_resumo_mensal(con, mes, "divergencias")
+            for mes_ref, _ in ciclos:
+                _atualizar_resumo_mensal(con, mes_ref, "divergencias")
 
     return gravados
+
+
+def registrar_divergencia_manual(
+    sigla: str,
+    mes: str,
+    qtd_divergencias: int,
+    email: str = "",
+    por_tipo: dict | None = None,
+    observacoes: str = "Registrado manualmente (envio fora do app)",
+) -> None:
+    """
+    Registra 1 filial/mês em envios_divergencias já como Respondido/Ajustado,
+    para casos de envio feito fora do app (ex.: e-mail manual).
+
+    Diferente de `salvar_divergencias`, NÃO apaga os demais registros do
+    ciclo — grava/atualiza só a linha desta sigla (UNIQUE mes_referencia+sigla).
+    """
+    criar_tabelas()
+    ciclo = calcular_ciclo_fechamento(mes)["ciclo_fechamento"]
+    agora = datetime.now().strftime("%Y-%m-%d %H:%M")
+
+    with _lock:
+        with _conn() as con:
+            con.execute("""
+                INSERT INTO envios_divergencias
+                    (mes_referencia, ciclo_fechamento, sigla, email, arquivo, data_envio,
+                     qtd_divergencias, por_tipo, aba_lida, status_envio, status_final,
+                     respondeu, ajustado, data_resposta, data_ajuste, tentativas, observacoes)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                ON CONFLICT(mes_referencia, sigla) DO UPDATE SET
+                    ciclo_fechamento = excluded.ciclo_fechamento,
+                    email            = excluded.email,
+                    data_envio       = excluded.data_envio,
+                    qtd_divergencias = excluded.qtd_divergencias,
+                    por_tipo         = excluded.por_tipo,
+                    status_envio     = excluded.status_envio,
+                    status_final     = excluded.status_final,
+                    respondeu        = excluded.respondeu,
+                    ajustado         = excluded.ajustado,
+                    data_resposta    = excluded.data_resposta,
+                    data_ajuste      = excluded.data_ajuste,
+                    observacoes      = excluded.observacoes,
+                    gravado_em       = to_char(now() AT TIME ZONE 'America/Sao_Paulo', 'YYYY-MM-DD HH24:MI')
+            """, (
+                mes, ciclo, sigla, email, "", agora,
+                int(qtd_divergencias), json.dumps(por_tipo or {}, ensure_ascii=False), "Manual",
+                "Manual", "Respondido",
+                1, 1, agora, agora, 1, observacoes,
+            ))
+            _atualizar_resumo_mensal(con, mes, "divergencias")
 
 
 def salvar_faltas(envios: list[dict]) -> int:
@@ -374,7 +480,7 @@ def salvar_faltas(envios: list[dict]) -> int:
                         data_resposta     = excluded.data_resposta,
                         tentativas        = excluded.tentativas,
                         erro              = excluded.erro,
-                        gravado_em        = strftime('%Y-%m-%d %H:%M', 'now', 'localtime')
+                        gravado_em        = to_char(now() AT TIME ZONE 'America/Sao_Paulo', 'YYYY-MM-DD HH24:MI')
                 """, (
                     mes,
                     e.get("sigla", ""),
@@ -583,6 +689,8 @@ def salvar_fechamento(dados: dict) -> int:
     criar_tabelas()
     with _lock:
         with _conn() as con:
+            # psycopg2 não tem cur.lastrowid (isso é sqlite3/MySQL) —
+            # no Postgres o id volta explicitamente via RETURNING
             cur = con.execute("""
                 INSERT INTO fechamentos
                     (competencia, tipo, responsavel,
@@ -590,6 +698,7 @@ def salvar_fechamento(dados: dict) -> int:
                      prazo_previsto, filiais_esperadas, filiais_processadas,
                      total_ocorrencias, observacoes)
                 VALUES (?,?,?,?,?,?,?,?,?,?,?)
+                RETURNING id
             """, (
                 dados.get("competencia", ""),
                 dados.get("tipo", ""),
@@ -603,7 +712,8 @@ def salvar_fechamento(dados: dict) -> int:
                 int(dados.get("total_ocorrencias") or 0),
                 dados.get("observacoes") or "",
             ))
-            return cur.lastrowid or 0
+            row = cur.fetchone()
+            return (row["id"] if row else 0)
 
 
 def consultar_fechamentos(competencia: str | None = None,
@@ -713,7 +823,7 @@ def registrar_historico_indicadores(
                     data_fechamento = COALESCE(excluded.data_fechamento, historico_indicadores.data_fechamento),
                     dias_atraso     = COALESCE(excluded.dias_atraso,     historico_indicadores.dias_atraso),
                     dentro_prazo    = COALESCE(excluded.dentro_prazo,    historico_indicadores.dentro_prazo),
-                    gravado_em      = strftime('%Y-%m-%d %H:%M', 'now', 'localtime')
+                    gravado_em      = to_char(now() AT TIME ZONE 'America/Sao_Paulo', 'YYYY-MM-DD HH24:MI')
             """, (
                 competencia, tipo,
                 row["total_envios"],
@@ -792,14 +902,29 @@ def recalcular_historico_todos() -> dict:
 # 🏁 HISTÓRICO DE FECHAMENTOS DE PONTO
 # =============================================================================
 
+# Ciclo de fechamento: dia 12 do mês anterior → dia 11 do mês da competência.
+# Tratamento (auditoria/fechamento) começa no dia seguinte ao fim do ciclo e
+# tem como prazo formal o dia DIA_PRAZO_FECHAMENTO do mesmo mês da competência.
+DIA_INICIO_TRATAMENTO = 12
+DIA_PRAZO_FECHAMENTO = 24
+
+
+def meta_dias_fechamento() -> int:
+    """Meta de dias corridos para concluir o fechamento (início do tratamento → prazo formal).
+    Única fonte de verdade para essa meta — usada tanto no cálculo do prazo_previsto
+    quanto na exibição do gráfico "Tempo de Fechamento por Competência" no dashboard.
+    """
+    return DIA_PRAZO_FECHAMENTO - DIA_INICIO_TRATAMENTO
+
+
 def _prazo_fechamento_competencia(competencia: str) -> str:
-    """Retorna o prazo de fechamento: dia 21 do mesmo mês da competência.
-    Ciclo: 12 do mês anterior → 11 do mês atual. Tratamento: dia 12 → prazo dia 21 (mesmo mês).
-    Ex.: competência Jun/2026 → ciclo 12/Mai–11/Jun → prazo 2026-06-21.
+    """Retorna o prazo de fechamento: dia DIA_PRAZO_FECHAMENTO do mesmo mês da competência.
+    Ciclo: 12 do mês anterior → 11 do mês atual. Tratamento: dia 12 → prazo dia 24 (mesmo mês).
+    Ex.: competência Jun/2026 → ciclo 12/Mai–11/Jun → prazo 2026-06-24.
     """
     try:
         ano, mes = int(competencia[:4]), int(competencia[5:7])
-        return f"{ano:04d}-{mes:02d}-21"
+        return f"{ano:04d}-{mes:02d}-{DIA_PRAZO_FECHAMENTO:02d}"
     except Exception:
         return ""
 
@@ -820,6 +945,61 @@ def _periodo_ciclo_competencia(competencia: str) -> tuple[str, str]:
         return "", ""
 
 
+def _formatar_ciclo_fechamento(data_inicio: str, data_fim: str) -> str:
+    """Formata datas ISO ('AAAA-MM-DD') como texto legível: '12/07/2026 a 11/08/2026'."""
+    try:
+        d_ini = datetime.strptime(data_inicio, "%Y-%m-%d").strftime("%d/%m/%Y")
+        d_fim = datetime.strptime(data_fim, "%Y-%m-%d").strftime("%d/%m/%Y")
+        return f"{d_ini} a {d_fim}"
+    except Exception:
+        return ""
+
+
+def calcular_ciclo_fechamento(competencia: str) -> dict:
+    """
+    Calcula o ciclo de fechamento (dia 12 do mês anterior → dia 11 do mês da
+    competência) a partir de uma competência 'AAAA-MM'.
+
+    Retorna {'competencia', 'data_inicio', 'data_fim', 'ciclo_fechamento'},
+    onde 'ciclo_fechamento' é o texto legível ('12/07/2026 a 11/08/2026').
+    Todos os campos vêm vazios se a competência estiver em formato inválido.
+    """
+    if not _COMPETENCIA_RE.match(competencia or ""):
+        return {"competencia": competencia, "data_inicio": "", "data_fim": "", "ciclo_fechamento": ""}
+
+    data_inicio, data_fim = _periodo_ciclo_competencia(competencia)
+    return {
+        "competencia":      competencia,
+        "data_inicio":      data_inicio,
+        "data_fim":         data_fim,
+        "ciclo_fechamento": _formatar_ciclo_fechamento(data_inicio, data_fim),
+    }
+
+
+def competencia_do_ciclo_atual(referencia: datetime | None = None) -> str:
+    """
+    Descobre a competência ('AAAA-MM') do ciclo de fechamento vigente numa
+    data de referência (padrão: hoje).
+
+    Ciclo: dia 12 do mês anterior → dia 11 do mês da competência.
+    Ex.: hoje = 20/07 → ciclo 12/07–11/08 → competência '2026-08'.
+         hoje = 05/07 → ciclo 12/06–11/07 → competência '2026-07'.
+
+    Usado para sugerir automaticamente o ciclo do arquivo Excel sendo
+    importado, tanto no envio parcial quanto no envio consolidado do
+    mesmo ciclo (ambos caem na mesma competência).
+    """
+    ref = referencia or datetime.now()
+    if ref.day <= 11:
+        ano, mes = ref.year, ref.month
+    else:
+        ano, mes = ref.year, ref.month + 1
+        if mes > 12:
+            mes = 1
+            ano += 1
+    return f"{ano:04d}-{mes:02d}"
+
+
 def calcular_fechamento_competencia(competencia: str) -> dict:
     """
     Calcula dados brutos de fechamento de uma competência a partir do banco.
@@ -827,7 +1007,7 @@ def calcular_fechamento_competencia(competencia: str) -> dict:
     Não inclui campos manuais (status, responsavel, data_fechamento, observacoes).
     """
     criar_tabelas()
-    data_inicio = f"{competencia}-12"
+    data_inicio = f"{competencia}-{DIA_INICIO_TRATAMENTO:02d}"
     prazo = _prazo_fechamento_competencia(competencia)
     periodo_ini, periodo_fim = _periodo_ciclo_competencia(competencia)
 
@@ -912,7 +1092,7 @@ def salvar_historico_fechamento(dados: dict, apenas_sync: bool = False) -> bool:
                         total_faltas             = excluded.total_faltas,
                         total_filiais            = excluded.total_filiais,
                         pendencias_remanescentes = excluded.pendencias_remanescentes,
-                        atualizado_em            = strftime('%Y-%m-%d %H:%M', 'now', 'localtime')
+                        atualizado_em            = to_char(now() AT TIME ZONE 'America/Sao_Paulo', 'YYYY-MM-DD HH24:MI')
                 """, (
                     competencia,
                     dados.get("data_inicio_periodo"),
@@ -967,7 +1147,7 @@ def salvar_historico_fechamento(dados: dict, apenas_sync: bool = False) -> bool:
                                                    historico_fechamentos_ponto.status),
                         observacoes     = COALESCE(excluded.observacoes,
                                                    historico_fechamentos_ponto.observacoes),
-                        atualizado_em   = strftime('%Y-%m-%d %H:%M', 'now', 'localtime')
+                        atualizado_em   = to_char(now() AT TIME ZONE 'America/Sao_Paulo', 'YYYY-MM-DD HH24:MI')
                 """, (
                     competencia,
                     dados.get("data_inicio_periodo"),
@@ -1036,7 +1216,7 @@ def recalcular_todos_fechamentos() -> dict:
 # 📊 RESUMO MENSAL AUTOMÁTICO
 # =============================================================================
 
-def _atualizar_resumo_mensal(con: sqlite3.Connection, mes: str, tipo: str):
+def _atualizar_resumo_mensal(con: SqlConnection, mes: str, tipo: str):
     """
     Recalcula e grava o resumo_mensal para o mês/tipo informado.
     Chamado internamente após cada salvar/atualizar.
@@ -1050,7 +1230,7 @@ def _atualizar_resumo_mensal(con: sqlite3.Connection, mes: str, tipo: str):
             COALESCE(SUM({col_oc}), 0)      AS total_ocorrencias,
             SUM(CASE WHEN respondeu = 1 THEN 1 ELSE 0 END) AS responderam,
             SUM(CASE WHEN status_final = 'Aguardando Resposta' THEN 1 ELSE 0 END) AS pendentes,
-            SUM(CASE WHEN status_final = 'Concluído' THEN 1 ELSE 0 END) AS concluidas
+            SUM(CASE WHEN status_final IN ('Respondido', 'Concluído') THEN 1 ELSE 0 END) AS concluidas
         FROM {tabela}
         WHERE mes_referencia = ?
     """, (mes,)).fetchone()
@@ -1062,7 +1242,7 @@ def _atualizar_resumo_mensal(con: sqlite3.Connection, mes: str, tipo: str):
         INSERT INTO resumo_mensal
             (mes_referencia, tipo, total_filiais, total_ocorrencias,
              filiais_responderam, filiais_pendentes, filiais_concluidas, gerado_em)
-        VALUES (?, ?, ?, ?, ?, ?, ?, strftime('%Y-%m-%d %H:%M', 'now', 'localtime'))
+        VALUES (?, ?, ?, ?, ?, ?, ?, to_char(now() AT TIME ZONE 'America/Sao_Paulo', 'YYYY-MM-DD HH24:MI'))
         ON CONFLICT(mes_referencia, tipo) DO UPDATE SET
             total_filiais       = excluded.total_filiais,
             total_ocorrencias   = excluded.total_ocorrencias,
@@ -1073,6 +1253,33 @@ def _atualizar_resumo_mensal(con: sqlite3.Connection, mes: str, tipo: str):
     """, (mes, tipo,
           row["total_filiais"], row["total_ocorrencias"],
           row["responderam"], row["pendentes"], row["concluidas"]))
+
+
+def recalcular_todos_resumos_mensais() -> dict:
+    """
+    Recalcula resumo_mensal para todas as competências/tipos já existentes.
+    Útil após mudança na regra de cálculo (ex.: critério de "concluídas").
+    Retorna {'processados': N}.
+    """
+    criar_tabelas()
+    with _lock:
+        with _conn() as con:
+            meses_div = [r[0] for r in con.execute(
+                "SELECT DISTINCT mes_referencia FROM envios_divergencias"
+            ).fetchall()]
+            meses_fal = [r[0] for r in con.execute(
+                "SELECT DISTINCT mes_referencia FROM envios_faltas"
+            ).fetchall()]
+
+            processados = 0
+            for mes in meses_div:
+                _atualizar_resumo_mensal(con, mes, "divergencias")
+                processados += 1
+            for mes in meses_fal:
+                _atualizar_resumo_mensal(con, mes, "faltas")
+                processados += 1
+
+    return {"processados": processados}
 
 
 # =============================================================================
@@ -1265,6 +1472,13 @@ class _DB:
     consultar_faltas         = staticmethod(consultar_faltas)
     meses_disponiveis        = staticmethod(meses_disponiveis)
     consultar_resumo_mensal  = staticmethod(consultar_resumo_mensal)
+    recalcular_todos_resumos_mensais = staticmethod(recalcular_todos_resumos_mensais)
+    # Ciclo de fechamento (12 do mês anterior → 11 do mês da competência)
+    calcular_ciclo_fechamento  = staticmethod(calcular_ciclo_fechamento)
+    competencia_do_ciclo_atual = staticmethod(competencia_do_ciclo_atual)
+    meta_dias_fechamento       = staticmethod(meta_dias_fechamento)
+    DIA_INICIO_TRATAMENTO      = DIA_INICIO_TRATAMENTO
+    DIA_PRAZO_FECHAMENTO       = DIA_PRAZO_FECHAMENTO
     # Governança — indicadores
     salvar_fechamento               = staticmethod(salvar_fechamento)
     consultar_fechamentos           = staticmethod(consultar_fechamentos)

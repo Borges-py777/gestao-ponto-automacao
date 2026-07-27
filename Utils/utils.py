@@ -264,6 +264,88 @@ def listar_arquivos_pasta(pasta: str) -> list:
 
 
 # =============================================================================
+# 🏢 SPLIT CDPA — colaboradores de outras filiais lotados no CNPJ da CDPA
+# =============================================================================
+
+def _norm_num(val) -> str:
+    """Normaliza célula numérica/texto para dígitos sem zeros à esquerda.
+    Aceita '000000067', 67, 67.0 — todos viram '67'. Usado para comparar
+    COD.DEPT, que pode vir em qualquer um desses formatos do Excel.
+    """
+    if isinstance(val, float) and val.is_integer():
+        val = int(val)
+    texto = str(val).strip()
+    texto = texto.lstrip("0") or "0"
+    return texto
+
+
+def separar_grupos_cdpa(todas_linhas, header_idx: int, cabecalho: list,
+                         col_filial: int, codigo_filial_alvo: str | None) -> dict | None:
+    """
+    Quando o arquivo processado é o da filial CDPA (03016095), alguns
+    colaboradores nele são, na verdade, de outra filial — o Protheus só
+    identifica isso pela coluna de departamento (COD.DEPT), não pela coluna
+    Filial (que sempre mostra o código da CDPA para eles).
+
+    Retorna None se `codigo_filial_alvo` não for o código da CDPA, ou se não
+    houver coluna de departamento no cabeçalho — sinaliza "sem split, use o
+    fluxo normal". Caso contrário, retorna {sigla: [linhas]} agrupando as
+    linhas de Filial == CDPA por COD.DEPT (mapeado → sigla real; sem mapa →
+    permanece em "CDPA").
+    """
+    from filiais import MAPA_SIGLA_CODIGO, MAPA_DEPTO_SIGLA_CDPA  # type: ignore[import-untyped]
+
+    codigo_cdpa = MAPA_SIGLA_CODIGO.get("CDPA")
+    if not codigo_filial_alvo or not codigo_cdpa:
+        return None
+    if str(codigo_filial_alvo).strip().zfill(8) != str(codigo_cdpa).strip().zfill(8):
+        return None
+
+    col_depto = None
+    for i, h in enumerate(cabecalho):
+        if any(t in h for t in ("depto", "departamento", "dept")):
+            col_depto = i
+            break
+    if col_depto is None:
+        return None
+
+    grupos: dict = {}
+    for linha in todas_linhas[header_idx + 1:]:
+        if not any(v is not None for v in linha):
+            continue
+        if linha[col_filial] is None or _norm_num(linha[col_filial]) != _norm_num(codigo_filial_alvo):
+            continue
+        cod_depto = _norm_num(linha[col_depto]) if linha[col_depto] is not None else ""
+        sigla_real = MAPA_DEPTO_SIGLA_CDPA.get(cod_depto, "CDPA")
+        grupos.setdefault(sigla_real, []).append(linha)
+
+    return grupos or None
+
+
+def gerar_excel_grupo(caminho_origem: str, todas_linhas, header_idx: int,
+                       linhas_grupo: list, sigla: str) -> str:
+    """
+    Gera um novo .xlsx contendo as linhas de título/cabeçalho originais do
+    arquivo de origem + apenas `linhas_grupo`. Salvo na mesma pasta do
+    arquivo de origem. Retorna o nome do arquivo gerado (basename).
+    """
+    from openpyxl import Workbook
+
+    wb = Workbook()
+    ws = wb.active
+    for linha in todas_linhas[:header_idx + 1]:
+        ws.append(list(linha))
+    for linha in linhas_grupo:
+        ws.append(list(linha))
+
+    base = os.path.splitext(os.path.basename(caminho_origem))[0]
+    nome_novo = f"{sigla}_{base}.xlsx"
+    pasta_destino = os.path.dirname(caminho_origem)
+    wb.save(os.path.join(pasta_destino, nome_novo))
+    return nome_novo
+
+
+# =============================================================================
 # 📧 ENVIO DE E-MAIL — HTML + texto puro (multipart/alternative)
 # =============================================================================
 
@@ -677,6 +759,52 @@ def resumo_geral():
 # 🌐 ABRIR DASHBOARD STREAMLIT (cross-platform)
 # =============================================================================
 
+def _encerrar_processo_na_porta(porta: int) -> bool:
+    """
+    Encerra um processo Streamlit/Shiny desta aplicação que já esteja escutando
+    na porta informada — normalmente uma instância anterior deixada rodando em
+    segundo plano por um Popen anterior (o menu não rastreia PIDs, então sem
+    isso instâncias antigas ficam presas na porta servindo código desatualizado).
+
+    Só encerra processos cuja linha de comando contenha 'streamlit' ou 'shiny',
+    para nunca mexer em processos de terceiros que por acaso usem a mesma porta.
+    Retorna True se algum processo foi encerrado.
+    """
+    try:
+        import psutil
+    except ImportError:
+        print("   ⚠️  psutil não instalado — não é possível checar/encerrar "
+              "instâncias antigas automaticamente. Execute: pip install psutil")
+        return False
+
+    try:
+        conexoes = psutil.net_connections(kind="inet")
+    except (psutil.AccessDenied, PermissionError):
+        return False
+
+    pids_na_porta = {
+        c.pid for c in conexoes
+        if c.pid and c.laddr and c.laddr.port == porta
+    }
+
+    encerrado = False
+    for pid in pids_na_porta:
+        try:
+            proc = psutil.Process(pid)
+            cmdline = " ".join(proc.cmdline()).lower()
+            if "streamlit" not in cmdline and "shiny" not in cmdline:
+                continue
+            proc.terminate()
+            try:
+                proc.wait(timeout=3)
+            except psutil.TimeoutExpired:
+                proc.kill()
+            encerrado = True
+        except (psutil.NoSuchProcess, psutil.AccessDenied):
+            pass
+    return encerrado
+
+
 def abrir_dashboard(nome_arquivo: str, porta: int, titulo: str):
     dashboard_py = os.path.join(ROOT_DIR, "Dashboards", nome_arquivo)
 
@@ -692,6 +820,10 @@ def abrir_dashboard(nome_arquivo: str, porta: int, titulo: str):
     except subprocess.CalledProcessError:
         print("\n❌ Streamlit não instalado. Execute: pip install streamlit")
         return
+
+    if _encerrar_processo_na_porta(porta):
+        print(f"   ♻️  Instância anterior na porta {porta} encerrada (código será recarregado).")
+        time.sleep(1)
 
     import socket
     try:
@@ -716,6 +848,55 @@ def abrir_dashboard(nome_arquivo: str, porta: int, titulo: str):
     except Exception as e:
         print(f"❌ Erro ao iniciar Streamlit: {e}")
         registrar_log(f"Erro abrir_dashboard({nome_arquivo}): {e}")
+
+
+# =============================================================================
+# 🌐 ABRIR DASHBOARD SHINY (cross-platform)
+# =============================================================================
+
+def abrir_dashboard_shiny(nome_arquivo: str, porta: int, titulo: str):
+    """Igual a abrir_dashboard(), mas para apps Shiny for Python (ex: Dashboards/dashboard_shiny/app.py)."""
+    app_py = os.path.join(ROOT_DIR, "Dashboards", nome_arquivo)
+
+    if not os.path.exists(app_py):
+        print(f"\n❌ Arquivo não encontrado: {app_py}")
+        return
+
+    try:
+        subprocess.run(
+            [sys.executable, "-m", "shiny", "--version"],
+            capture_output=True, check=True
+        )
+    except (subprocess.CalledProcessError, FileNotFoundError):
+        print("\n❌ Shiny não instalado. Execute: pip install shiny shinywidgets")
+        return
+
+    if _encerrar_processo_na_porta(porta):
+        print(f"   ♻️  Instância anterior na porta {porta} encerrada (código será recarregado).")
+        time.sleep(1)
+
+    import socket
+    try:
+        ip_local = socket.gethostbyname(socket.gethostname())
+    except Exception:
+        ip_local = "SEU-IP"
+
+    print(f"\n🚀 Iniciando {titulo}...")
+    print(f"   Local:  http://localhost:{porta}")
+    print(f"   Rede:   http://{ip_local}:{porta}  ← envie este link para os gestores")
+    print("   Para encerrar, pressione CTRL+C no terminal.\n")
+
+    try:
+        subprocess.Popen(
+            [sys.executable, "-m", "shiny", "run", app_py,
+             "--host", "0.0.0.0",
+             "--port", str(porta)],
+            cwd=os.path.dirname(app_py)
+        )
+        print("✅ Dashboard iniciado! Verifique o navegador.")
+    except Exception as e:
+        print(f"❌ Erro ao iniciar Shiny: {e}")
+        registrar_log(f"Erro abrir_dashboard_shiny({nome_arquivo}): {e}")
 
 
 def abrir_relatorio(caminho: str):

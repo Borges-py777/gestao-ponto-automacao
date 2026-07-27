@@ -8,6 +8,14 @@ Execute: python envio_menu.py
 By: Lucas Borges
 ─────────────────────────────────────────────────────────────────────────────
 """
+from utils import (  # type: ignore[import-untyped]
+    resumo_geral,
+    abrir_dashboard,
+    abrir_dashboard_shiny,
+)
+from envio_avulso import executar_envio_avulso  # type: ignore[import-untyped]
+from envio_semanal import executar_envio_semanal, reler_divergencias_historico
+from envio_faltas import menu_faltas  # type: ignore[import-untyped]
 import os
 import sys
 from datetime import datetime
@@ -19,13 +27,6 @@ _ROOT_DIR = os.path.dirname(_PROJETO_DIR)                 # raiz do projeto
 sys.path.insert(0, os.path.join(_ROOT_DIR, "Utils"))
 sys.path.insert(0, os.path.join(_ROOT_DIR, "Envio"))
 
-from utils import (  # type: ignore[import-untyped]
-    resumo_geral,
-    abrir_dashboard,
-)
-from envio_avulso import executar_envio_avulso  # type: ignore[import-untyped]
-from envio_semanal import executar_envio_semanal, reler_divergencias_historico
-from envio_faltas import menu_faltas  # type: ignore[import-untyped]
 
 # =============================================================================
 # 🖥️  MENU PRINCIPAL
@@ -56,6 +57,7 @@ def _exibir_menu():
     _secao("SEMANAL — Divergências de Ponto", [
         ("1", "Enviar divergências por e-mail"),
         ("2", "Dashboard semanal (Streamlit)"),
+        ("2b", "Dashboard semanal (Shiny — novo, em avaliação)"),
     ])
 
     _secao("FALTAS — Relatório de Faltas", [
@@ -91,6 +93,12 @@ def menu_principal():
 
         elif opcao == "2":
             abrir_dashboard("dashboard_semanal.py", 8502, "Dashboard Semanal")
+
+        elif opcao == "2b":
+            abrir_dashboard_shiny(
+                os.path.join("dashboard_shiny", "app.py"), 8503,
+                "Dashboard Semanal (Shiny)",
+            )
 
         elif opcao == "f":
             menu_faltas()
@@ -138,4 +146,7 @@ if __name__ == "__main__":
         menu_faltas()
 
     else:
-        menu_principal()
+        try:
+            menu_principal()
+        except KeyboardInterrupt:
+            print("\n\n  ✅ Sistema encerrado.\n")
