@@ -291,7 +291,7 @@ body{{background:{C['bg_page']};overflow:hidden;-webkit-font-smoothing:antialias
 # ═══════════════════════════════════════════════════════════════════════════
 
 
-@st.cache_data(ttl=60)
+@st.cache_data
 def _load_div() -> pd.DataFrame:
     if not _DB_OK:
         return pd.DataFrame()
@@ -328,7 +328,7 @@ def _load_div() -> pd.DataFrame:
         return pd.DataFrame()
 
 
-@st.cache_data(ttl=60)
+@st.cache_data
 def _load_fal() -> pd.DataFrame:
     if not _DB_OK:
         return pd.DataFrame()
@@ -354,7 +354,7 @@ def _load_fal() -> pd.DataFrame:
         return pd.DataFrame()
 
 
-@st.cache_data(ttl=60)
+@st.cache_data
 def _load_resumo() -> pd.DataFrame:
     if not _DB_OK:
         return pd.DataFrame()
@@ -365,7 +365,7 @@ def _load_resumo() -> pd.DataFrame:
         return pd.DataFrame()
 
 
-@st.cache_data(ttl=60)
+@st.cache_data
 def _load_fechamentos() -> pd.DataFrame:
     if not _DB_OK:
         return pd.DataFrame()
@@ -376,7 +376,7 @@ def _load_fechamentos() -> pd.DataFrame:
         return pd.DataFrame()
 
 
-@st.cache_data(ttl=60)
+@st.cache_data
 def _load_historico_ind() -> pd.DataFrame:
     if not _DB_OK:
         return pd.DataFrame()
@@ -387,7 +387,7 @@ def _load_historico_ind() -> pd.DataFrame:
         return pd.DataFrame()
 
 
-@st.cache_data(ttl=60)
+@st.cache_data
 def _load_hfp() -> pd.DataFrame:
     """Carrega historico_fechamentos_ponto do banco."""
     if not _DB_OK:
