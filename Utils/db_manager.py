@@ -82,8 +82,30 @@ _conn = get_connection
 # 🏗️  CRIAÇÃO DAS TABELAS
 # =============================================================================
 
+_tabelas_verificadas = False
+_tabelas_lock = threading.Lock()
+
+
 def criar_tabelas():
-    """Cria as tabelas se ainda não existirem. Seguro para rodar múltiplas vezes."""
+    """Cria/migra as tabelas se ainda não existirem.
+
+    Chamado no início de quase toda função pública deste módulo — no SQLite
+    isso era barato (arquivo local). No Postgres, cada chamada é uma bateria
+    de CREATE TABLE/ALTER TABLE/CREATE INDEX via rede; por isso só roda de
+    fato uma vez por processo (guarda em _tabelas_verificadas), e as chamadas
+    seguintes viram no-op instantâneo.
+    """
+    global _tabelas_verificadas
+    if _tabelas_verificadas:
+        return
+    with _tabelas_lock:
+        if _tabelas_verificadas:
+            return
+        _criar_tabelas_impl()
+        _tabelas_verificadas = True
+
+
+def _criar_tabelas_impl():
     with _conn() as con:
         con.executescript("""
         -- ── Divergências de Ponto ──────────────────────────────────────────

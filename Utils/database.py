@@ -21,10 +21,12 @@ Connection Pooling → Transaction, porta 6543):
 """
 
 import os
+import threading
 from contextlib import contextmanager
 
 import psycopg2
 import psycopg2.extras
+import psycopg2.pool
 
 # ── Caminhos base ─────────────────────────────────────────────────────────
 _UTILS_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -40,6 +42,23 @@ except ImportError:
     pass   # sem dotenv: usa os.environ normalmente (ex.: secrets do Streamlit Cloud)
 
 DATABASE_URL = os.getenv("DATABASE_URL", "")
+
+# ── Pool de conexões ─────────────────────────────────────────────────────
+# Cada consulta abrindo uma conexão nova (TCP + TLS + autenticação) contra o
+# Supabase é caro em latência de rede — um dashboard com ~10 consultas por
+# carregamento paga esse custo 10x. O pool reaproveita conexões já abertas
+# entre as chamadas, dentro do mesmo processo.
+_pool_lock = threading.Lock()
+_pool: psycopg2.pool.ThreadedConnectionPool | None = None
+
+
+def _get_pool() -> psycopg2.pool.ThreadedConnectionPool:
+    global _pool
+    if _pool is None:
+        with _pool_lock:
+            if _pool is None:  # checagem dupla — evita criar 2 pools em corrida
+                _pool = psycopg2.pool.ThreadedConnectionPool(1, 5, dsn=DATABASE_URL)
+    return _pool
 
 
 class SqlConnection:
@@ -77,7 +96,8 @@ class SqlConnection:
 
 @contextmanager
 def get_connection():
-    """Context manager que abre, comita e fecha a conexão com segurança."""
+    """Context manager que empresta uma conexão do pool, comita e devolve
+    com segurança (em vez de abrir/fechar uma conexão nova a cada chamada)."""
     if not DATABASE_URL:
         raise RuntimeError(
             "DATABASE_URL nao configurada. Defina no .env (local, chave "
@@ -86,7 +106,9 @@ def get_connection():
             "Connection Pooling > Transaction (porta 6543)."
         )
 
-    raw = psycopg2.connect(DATABASE_URL, cursor_factory=psycopg2.extras.RealDictCursor)
+    pool = _get_pool()
+    raw = pool.getconn()
+    raw.cursor_factory = psycopg2.extras.RealDictCursor
     con = SqlConnection(raw)
     try:
         yield con
@@ -95,7 +117,7 @@ def get_connection():
         con.rollback()
         raise
     finally:
-        con.close()
+        pool.putconn(raw)
 
 
 def testar_conexao() -> tuple[bool, str]:
