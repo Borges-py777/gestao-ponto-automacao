@@ -16,6 +16,7 @@ import json
 import os
 import sys
 from datetime import datetime
+from zoneinfo import ZoneInfo
 
 import streamlit as st
 import streamlit.components.v1 as components
@@ -246,7 +247,7 @@ hr{{border:none!important;border-top:1px solid {C['border']}!important;margin:1.
 # ═══════════════════════════════════════════════════════════════════════════
 # HEADER (components.html — sem flicker no rerun)
 # ═══════════════════════════════════════════════════════════════════════════
-_now_str = datetime.now().strftime("%d/%m/%Y  %H:%M")
+_now_str = datetime.now(ZoneInfo("America/Sao_Paulo")).strftime("%d/%m/%Y  %H:%M")
 components.html(f"""<!DOCTYPE html><html><head>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
 <style>
@@ -796,7 +797,8 @@ else:
     _d_ini = _fmt_dt_gov(_ult.get("data_inicio"))
     _d_conc = _fmt_dt_gov(_ult.get("data_conclusao"))
     _dur = _ult.get("duracao_minutos")
-    _prazo_raw = str(_ult.get("prazo_previsto") or "")
+    _prazo_val = _ult.get("prazo_previsto")
+    _prazo_raw = "" if pd.isna(_prazo_val) else str(_prazo_val)
     _fil_esp = int(_ult.get("filiais_esperadas") or 0)
     _fil_proc = int(_ult.get("filiais_processadas") or 0)
     _tot_oc = int(_ult.get("total_ocorrencias") or 0)
