@@ -103,7 +103,24 @@ def exigir_login() -> None:
                 time.sleep(min(tentativas, 8))
 
             hash_esperado = usuarios.get(usuario_digitado.strip())
-            if hash_esperado and _senha_confere(senha_digitada, hash_esperado):
+            ok = bool(hash_esperado) and _senha_confere(senha_digitada, hash_esperado)
+
+            # DEBUG TEMPORÁRIO — só vai para os logs privados do Streamlit
+            # Cloud (Manage app → Logs), nunca para a tela pública. Mostra só
+            # os 10 primeiros caracteres de cada hash (não expõe segredo
+            # nenhum) para diagnosticar por que um login está falhando.
+            # Remover depois de confirmar a causa.
+            print(
+                f"[auth-debug] usuario_digitado={usuario_digitado.strip()!r} "
+                f"encontrado_em_APP_USERS={hash_esperado is not None} "
+                f"usuarios_carregados={list(usuarios.keys())!r} "
+                f"hash_digitado[:10]={_hash(senha_digitada)[:10]!r} "
+                f"hash_esperado[:10]={(hash_esperado or '')[:10]!r} "
+                f"resultado={ok}",
+                flush=True,
+            )
+
+            if ok:
                 st.session_state["autenticado"] = True
                 st.session_state["usuario_logado"] = usuario_digitado.strip()
                 st.session_state.pop("tentativas_login", None)
