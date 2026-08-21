@@ -36,6 +36,11 @@ st.set_page_config(
     initial_sidebar_state="expanded",
 )
 
+# ── Login ────────────────────────────────────────────────────────────────────
+# Bloqueia todo o restante do script até autenticação válida (ver Utils/auth.py).
+from auth import exigir_login, botao_logout  # type: ignore[import-untyped]
+exigir_login()
+
 # ── Banco ────────────────────────────────────────────────────────────────────
 try:
     from db_manager import DB  # type: ignore[import-untyped]
@@ -629,6 +634,8 @@ with st.sidebar:
         f'</div>',
         unsafe_allow_html=True,
     )
+
+    botao_logout()
 
     if not _DB_OK:
         st.error(f"Banco indisponível.\n{_DB_ERR_MSG}")
