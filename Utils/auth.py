@@ -87,6 +87,13 @@ def exigir_login() -> None:
         unsafe_allow_html=True,
     )
 
+    # Marcador temporário de versão — só para confirmar visualmente qual
+    # deploy está de fato no ar. Remover junto com o debug do login.
+    st.markdown(
+        "<p style='text-align:center;color:#555;font-size:.7rem;'>build: diag-v2</p>",
+        unsafe_allow_html=True,
+    )
+
     _, col, _ = st.columns([1, 1.2, 1])
     with col:
         with st.form("login_form"):
