@@ -87,13 +87,6 @@ def exigir_login() -> None:
         unsafe_allow_html=True,
     )
 
-    # Marcador temporário de versão — só para confirmar visualmente qual
-    # deploy está de fato no ar. Remover junto com o debug do login.
-    st.markdown(
-        "<p style='text-align:center;color:#555;font-size:.7rem;'>build: diag-v2</p>",
-        unsafe_allow_html=True,
-    )
-
     _, col, _ = st.columns([1, 1.2, 1])
     with col:
         with st.form("login_form"):
@@ -111,21 +104,6 @@ def exigir_login() -> None:
 
             hash_esperado = usuarios.get(usuario_digitado.strip())
             ok = bool(hash_esperado) and _senha_confere(senha_digitada, hash_esperado)
-
-            # DEBUG TEMPORÁRIO — só vai para os logs privados do Streamlit
-            # Cloud (Manage app → Logs), nunca para a tela pública. Mostra só
-            # os 10 primeiros caracteres de cada hash (não expõe segredo
-            # nenhum) para diagnosticar por que um login está falhando.
-            # Remover depois de confirmar a causa.
-            print(
-                f"[auth-debug] usuario_digitado={usuario_digitado.strip()!r} "
-                f"encontrado_em_APP_USERS={hash_esperado is not None} "
-                f"usuarios_carregados={list(usuarios.keys())!r} "
-                f"hash_digitado[:10]={_hash(senha_digitada)[:10]!r} "
-                f"hash_esperado[:10]={(hash_esperado or '')[:10]!r} "
-                f"resultado={ok}",
-                flush=True,
-            )
 
             if ok:
                 st.session_state["autenticado"] = True
