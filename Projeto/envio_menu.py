@@ -11,7 +11,6 @@ By: Lucas Borges
 from utils import (  # type: ignore[import-untyped]
     resumo_geral,
     abrir_dashboard,
-    abrir_dashboard_shiny,
 )
 from envio_avulso import executar_envio_avulso  # type: ignore[import-untyped]
 from envio_semanal import executar_envio_semanal, reler_divergencias_historico
@@ -57,7 +56,6 @@ def _exibir_menu():
     _secao("SEMANAL — Divergências de Ponto", [
         ("1", "Enviar divergências por e-mail"),
         ("2", "Dashboard semanal (Streamlit)"),
-        ("2b", "Dashboard semanal (Shiny — novo, em avaliação)"),
     ])
 
     _secao("FALTAS — Relatório de Faltas", [
@@ -93,12 +91,6 @@ def menu_principal():
 
         elif opcao == "2":
             abrir_dashboard("dashboard_semanal.py", 8502, "Dashboard Semanal")
-
-        elif opcao == "2b":
-            abrir_dashboard_shiny(
-                os.path.join("dashboard_shiny", "app.py"), 8503,
-                "Dashboard Semanal (Shiny)",
-            )
 
         elif opcao == "f":
             menu_faltas()

@@ -761,12 +761,12 @@ def resumo_geral():
 
 def _encerrar_processo_na_porta(porta: int) -> bool:
     """
-    Encerra um processo Streamlit/Shiny desta aplicação que já esteja escutando
+    Encerra um processo Streamlit desta aplicação que já esteja escutando
     na porta informada — normalmente uma instância anterior deixada rodando em
     segundo plano por um Popen anterior (o menu não rastreia PIDs, então sem
     isso instâncias antigas ficam presas na porta servindo código desatualizado).
 
-    Só encerra processos cuja linha de comando contenha 'streamlit' ou 'shiny',
+    Só encerra processos cuja linha de comando contenha 'streamlit',
     para nunca mexer em processos de terceiros que por acaso usem a mesma porta.
     Retorna True se algum processo foi encerrado.
     """
@@ -792,7 +792,7 @@ def _encerrar_processo_na_porta(porta: int) -> bool:
         try:
             proc = psutil.Process(pid)
             cmdline = " ".join(proc.cmdline()).lower()
-            if "streamlit" not in cmdline and "shiny" not in cmdline:
+            if "streamlit" not in cmdline:
                 continue
             proc.terminate()
             try:
@@ -848,55 +848,6 @@ def abrir_dashboard(nome_arquivo: str, porta: int, titulo: str):
     except Exception as e:
         print(f"❌ Erro ao iniciar Streamlit: {e}")
         registrar_log(f"Erro abrir_dashboard({nome_arquivo}): {e}")
-
-
-# =============================================================================
-# 🌐 ABRIR DASHBOARD SHINY (cross-platform)
-# =============================================================================
-
-def abrir_dashboard_shiny(nome_arquivo: str, porta: int, titulo: str):
-    """Igual a abrir_dashboard(), mas para apps Shiny for Python (ex: Dashboards/dashboard_shiny/app.py)."""
-    app_py = os.path.join(ROOT_DIR, "Dashboards", nome_arquivo)
-
-    if not os.path.exists(app_py):
-        print(f"\n❌ Arquivo não encontrado: {app_py}")
-        return
-
-    try:
-        subprocess.run(
-            [sys.executable, "-m", "shiny", "--version"],
-            capture_output=True, check=True
-        )
-    except (subprocess.CalledProcessError, FileNotFoundError):
-        print("\n❌ Shiny não instalado. Execute: pip install shiny shinywidgets")
-        return
-
-    if _encerrar_processo_na_porta(porta):
-        print(f"   ♻️  Instância anterior na porta {porta} encerrada (código será recarregado).")
-        time.sleep(1)
-
-    import socket
-    try:
-        ip_local = socket.gethostbyname(socket.gethostname())
-    except Exception:
-        ip_local = "SEU-IP"
-
-    print(f"\n🚀 Iniciando {titulo}...")
-    print(f"   Local:  http://localhost:{porta}")
-    print(f"   Rede:   http://{ip_local}:{porta}  ← envie este link para os gestores")
-    print("   Para encerrar, pressione CTRL+C no terminal.\n")
-
-    try:
-        subprocess.Popen(
-            [sys.executable, "-m", "shiny", "run", app_py,
-             "--host", "0.0.0.0",
-             "--port", str(porta)],
-            cwd=os.path.dirname(app_py)
-        )
-        print("✅ Dashboard iniciado! Verifique o navegador.")
-    except Exception as e:
-        print(f"❌ Erro ao iniciar Shiny: {e}")
-        registrar_log(f"Erro abrir_dashboard_shiny({nome_arquivo}): {e}")
 
 
 def abrir_relatorio(caminho: str):
