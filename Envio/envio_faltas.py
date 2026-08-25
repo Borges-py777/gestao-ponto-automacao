@@ -16,22 +16,25 @@ Estrutura esperada do Excel (linha 1 = título, linha 2 = cabeçalho):
   Coluna G → Abonadas
   Coluna H → Justificativa
 
+Modo interativo (padrão — sem alterações):
+  python envio_faltas.py             (chamado normalmente via envio_menu.py)
+
+Modo automático (para n8n / Task Scheduler — não abre tkinter, não pede
+confirmação, imprime um resumo em JSON entre marcadores e termina com
+exit code 0 (sucesso) ou 1 (falha)):
+  python envio_faltas.py --auto --modo individual --pasta "C:\\caminho" \\
+      --mapeamento "C:\\caminho\\mapeamento.csv" --competencia "2026-08"
+  python envio_faltas.py --auto --modo geral --arquivo "C:\\caminho\\geral.xlsx" \\
+      --mapeamento "C:\\caminho\\mapeamento.csv" --competencia "2026-08"
+
 By: LuCa$
 ─────────────────────────────────────────────────────────────────────────────
 Dependências: pip install openpyxl python-dotenv
 ─────────────────────────────────────────────────────────────────────────────
 """
 
-from utils import (  # type: ignore[import-untyped]
-    REMETENTE, NOME_EMPRESA, SCRIPT_DIR, HISTORICO_PATH, MAX_TENTATIVAS, RESPONSAVEL,
-    registrar_log, logo_para_base64, CAMINHO_LOGO,
-    selecionar_pasta, selecionar_arquivo,
-    ler_mapeamento_emails, extrair_sigla_do_arquivo, listar_arquivos_pasta,
-    salvar_historico, carregar_historico,
-    alertas_pendentes, periodo_mensal_atual,
-    executar_lote_envios, abrir_relatorio,
-    separar_grupos_cdpa, gerar_excel_grupo, _norm_num,
-)
+import argparse
+import json
 import os
 import sys
 import tempfile
@@ -44,14 +47,25 @@ _ENVIO_DIR = os.path.dirname(os.path.abspath(__file__))
 _ROOT_DIR = os.path.dirname(_ENVIO_DIR)
 sys.path.insert(0, os.path.join(_ROOT_DIR, "Utils"))
 
-from db_manager import DB  # type: ignore[import-untyped]
+from db_manager import DB  # noqa: E402  type: ignore[import-untyped]
+from tempo_br import agora_br  # noqa: E402  type: ignore[import-untyped]
+from utils import (  # noqa: E402  type: ignore[import-untyped]
+    REMETENTE, NOME_EMPRESA, SCRIPT_DIR, HISTORICO_PATH, MAX_TENTATIVAS, RESPONSAVEL,
+    registrar_log, logo_para_base64, CAMINHO_LOGO,
+    selecionar_pasta, selecionar_arquivo,
+    ler_mapeamento_emails, extrair_sigla_do_arquivo, listar_arquivos_pasta,
+    salvar_historico, carregar_historico,
+    alertas_pendentes, periodo_mensal_atual,
+    executar_lote_envios, abrir_relatorio,
+    separar_grupos_cdpa, gerar_excel_grupo, _norm_num,
+)
 
 
 # =============================================================================
 # 🗺️  MAPEAMENTO SIGLA → CÓDIGO DE FILIAL
 # =============================================================================
 
-from filiais import MAPA_SIGLA_CODIGO, MAPA_CODIGO_SIGLA as _CODIGO_PARA_SIGLA, MAPA_DEPTO_SIGLA_CDPA  # type: ignore[import-untyped]
+from filiais import MAPA_SIGLA_CODIGO, MAPA_CODIGO_SIGLA as _CODIGO_PARA_SIGLA, MAPA_DEPTO_SIGLA_CDPA, codigo_por_sigla  # type: ignore[import-untyped]
 
 
 def _norm_cod(val) -> str:
@@ -138,10 +152,7 @@ def contar_faltas_excel(caminho_arquivo: str, sigla: str | None = None) -> dict 
         dados = [r for r in todas_linhas[header_idx + 1:] if any(v is not None for v in r)]
 
         # Determina código da filial a filtrar
-        if sigla and sigla.upper() in MAPA_SIGLA_CODIGO:
-            codigo_filial = MAPA_SIGLA_CODIGO[sigla.upper()]
-        else:
-            codigo_filial = None
+        codigo_filial = codigo_por_sigla(sigla) if sigla else None
 
         # Filtra por filial quando aplicável
         if codigo_filial:
@@ -363,22 +374,62 @@ def contar_faltas_geral(caminho_arquivo: str) -> dict:
 # ✍️  TEMPLATES DE E-MAIL — FALTAS
 # =============================================================================
 
+# Prazo de retorno do e-mail de faltas: sempre dia 21 do mesmo mês do fim do
+# ciclo. Como o ciclo (ver Utils/db_manager.py) sempre termina no dia 11, isso
+# equivale a 10 dias corridos após o fechamento. Não há ajuste automático
+# para fim de semana — se cair em sáb/dom, ajustar manualmente com o
+# template "Personalizado" (3) nesse mês.
+DIA_PRAZO_RETORNO_FALTAS = 21
+
+_DIAS_SEMANA_PT = ["SEGUNDA FEIRA", "TERÇA FEIRA", "QUARTA FEIRA", "QUINTA FEIRA",
+                   "SEXTA FEIRA", "SÁBADO", "DOMINGO"]
+
+
+def _periodo_e_prazo_faltas(competencia: str) -> tuple:
+    """
+    A partir da competência ('AAAA-MM'), calcula o texto do período do ciclo
+    ('12/06 a 11/07') e o texto do prazo de retorno ('21/07 TERÇA FEIRA até
+    as 18h:00'), usados nos placeholders {periodo_ciclo} e {prazo_retorno}
+    do corpo do e-mail de faltas. Reaproveita DB.calcular_ciclo_fechamento(),
+    a mesma função usada por envio_semanal.py.
+    """
+    ciclo = DB.calcular_ciclo_fechamento(competencia)
+    data_inicio, data_fim = ciclo.get("data_inicio"), ciclo.get("data_fim")
+    if not data_inicio or not data_fim:
+        return competencia, "—"
+
+    dt_ini = datetime.strptime(data_inicio, "%Y-%m-%d")
+    dt_fim = datetime.strptime(data_fim, "%Y-%m-%d")
+    periodo_texto = f"{dt_ini.strftime('%d/%m')} a {dt_fim.strftime('%d/%m')}"
+
+    dt_prazo = dt_fim.replace(day=DIA_PRAZO_RETORNO_FALTAS)
+    dia_semana = _DIAS_SEMANA_PT[dt_prazo.weekday()]
+    prazo_texto = f"{dt_prazo.strftime('%d/%m')} {dia_semana} até as 18h:00"
+
+    return periodo_texto, prazo_texto
+
+
 TEMPLATES_FALTAS = {
     "1": {
         "nome": "Relatório de Faltas — Padrão",
         "assunto": "Relatório de Faltas – {sigla} | {periodo}",
         "corpo": (
-            "Prezado(a),\n\n"
-            "Segue em anexo o Relatório de Faltas referente à filial {sigla}, "
-            "período {periodo}.\n\n"
-            "Resumo da filial:\n"
-            "  • Colaboradores com falta : {qtd_colaboradores}\n"
-            "  • Total de faltas         : {total_faltas}\n"
-            "  • Total de ocorrências    : {qtd_registros}\n\n"
-            "Por gentileza, verificar as ausências e providenciar as devidas "
-            "justificativas ou descontos conforme política vigente.\n\n"
-            "Em caso de dúvidas, estamos à disposição.\n\n"
-            "Atenciosamente,\nDepartamento de Pessoal – {empresa}"
+            "Olá!\n\n"
+            "Segue o Relatório de Faltas da filial {sigla}, referente ao período "
+            "{periodo_ciclo} após o fechamento do ponto e do aceite de todas as "
+            "solicitações do Portal RH.\n\n"
+            "Solicito que seja realizada a conferência das faltas apontadas e o "
+            "retorno com:\n\n"
+            "- Justificativa do ajuste necessário;\n\n"
+            "- Motivo da não realização prévia do ajuste.\n\n"
+            "Essa validação é essencial para a regularização dos apontamentos, "
+            "pois se não ajustados serão descontadas em folha de pagamento.\n\n"
+            "Peço que o retorno seja realizado via Hangouts, e que por gentileza "
+            "já com a tratativa de cada ocorrência.\n\n"
+            "PRAZO para retorno: {prazo_retorno}\n\n"
+            "ATENÇÃO: na coluna \"FALTA\" a quantidade informada é referente a "
+            "carga horária do colaborador, e não quantidade de dias.\n\n"
+            "Fico no aguardo."
         ),
     },
     "2": {
@@ -402,7 +453,7 @@ TEMPLATES_FALTAS = {
 }
 
 
-def editor_email_faltas() -> tuple:
+def editor_email_faltas(periodo: str = "") -> tuple:
     print("\n" + "=" * 60)
     print("  📧 CONFIGURAR E-MAIL — FALTAS")
     print("=" * 60)
@@ -411,7 +462,7 @@ def editor_email_faltas() -> tuple:
 
     escolha = input("  Template (1/2/3): ").strip() or "1"
     template = TEMPLATES_FALTAS.get(escolha, TEMPLATES_FALTAS["1"])
-    prazo = (datetime.now() + timedelta(days=3)).strftime("%d/%m/%Y")
+    prazo = (agora_br() + timedelta(days=3)).strftime("%d/%m/%Y")
 
     if template["assunto"] is None:
         base_assunto = input("  Assunto: ").strip() or "Relatório de Faltas"
@@ -425,11 +476,14 @@ def editor_email_faltas() -> tuple:
         corpo = "\n".join(linhas).strip(
         ) or "Segue em anexo o relatório de faltas."
     else:
+        periodo_ciclo, prazo_retorno = _periodo_e_prazo_faltas(periodo)
         base_assunto = template["assunto"]
         corpo = (
             template["corpo"]
             .replace("{empresa}", NOME_EMPRESA)
             .replace("{prazo}", prazo)
+            .replace("{periodo_ciclo}", periodo_ciclo)
+            .replace("{prazo_retorno}", prazo_retorno)
         )
 
     print(f"\n  ✓ Assunto: '{base_assunto}' | Corpo OK")
@@ -510,7 +564,7 @@ tr:hover td{{background:#fffbeb;}}
 .footer{{text-align:center;padding:24px;color:#94a3b8;font-size:0.85rem;background:rgba(255,255,255,.5);border-radius:16px;margin-top:16px;}}
 </style></head><body><div class="container">
 <div class="card">{logo_html}
-<p style="text-align:center;color:#94a3b8;margin-top:8px;">📅 {datetime.now().strftime('%d/%m/%Y às %H:%M:%S')}</p></div>
+<p style="text-align:center;color:#94a3b8;margin-top:8px;">📅 {agora_br().strftime('%d/%m/%Y às %H:%M:%S')}</p></div>
 <div class="stats">
   <div class="stat verde"><div class="stat-num">{enviados}</div><div class="stat-label">✅ Enviados</div></div>
   <div class="stat"><div class="stat-num">{total_processados}</div><div class="stat-label">📄 Processados</div></div>
@@ -544,7 +598,7 @@ def executar_envio_faltas_individual():
     print("  📅 ENVIO DE FALTAS — Arquivo por Filial")
     print("=" * 70)
 
-    data_inicio = datetime.now().strftime("%Y-%m-%d %H:%M")
+    data_inicio = agora_br().strftime("%Y-%m-%d %H:%M")
 
     padrao = periodo_mensal_atual()
     periodo = input(
@@ -683,7 +737,7 @@ def executar_envio_faltas_geral():
     print("  📅 ENVIO DE FALTAS — Arquivo GERAL (todas as filiais)")
     print("=" * 70)
 
-    data_inicio = datetime.now().strftime("%Y-%m-%d %H:%M")
+    data_inicio = agora_br().strftime("%Y-%m-%d %H:%M")
 
     padrao = periodo_mensal_atual()
     periodo = input(
@@ -777,9 +831,41 @@ def executar_envio_faltas_geral():
 # =============================================================================
 
 def _confirmar_e_enviar(envios, nao_encontrados, pasta, periodo,
-                        data_inicio=None, prazo_previsto=None, filiais_esperadas=0):
-    """Exibe resumo, solicita confirmação e executa os envios."""
-    base_assunto, corpo = editor_email_faltas()
+                        data_inicio=None, prazo_previsto=None, filiais_esperadas=0,
+                        auto=False, template="1", dry_run=False):
+    """
+    Exibe resumo, solicita confirmação (modo interativo) ou segue direto sem
+    perguntar nada (modo auto — usado pela CLI --auto) e executa os envios.
+
+    Com dry_run=True (requer auto=True): monta assunto/corpo e o relatório
+    HTML normalmente, mas não conecta no SMTP (nenhum e-mail é enviado de
+    verdade) e não grava nada no banco (nem histórico, nem governança).
+    Usado para validar a mecânica do script (--auto --dry-run) sem efeitos
+    colaterais reais.
+
+    Retorna um dict-resumo em ambos os modos. Os chamadores interativos
+    (executar_envio_faltas_individual/geral) ignoram o retorno; os wrappers
+    *_auto() e a CLI --auto consomem esse dict para montar o JSON de saída.
+    """
+    if auto:
+        template_info = TEMPLATES_FALTAS.get(template, TEMPLATES_FALTAS["1"])
+        if template_info["assunto"] is None:
+            raise RuntimeError(
+                "Template 'personalizado' (3) exige corpo definido manualmente — "
+                "use template 1 ou 2 no modo --auto."
+            )
+        prazo = (agora_br() + timedelta(days=3)).strftime("%d/%m/%Y")
+        periodo_ciclo, prazo_retorno = _periodo_e_prazo_faltas(periodo)
+        base_assunto = template_info["assunto"]
+        corpo = (
+            template_info["corpo"]
+            .replace("{empresa}", NOME_EMPRESA)
+            .replace("{prazo}", prazo)
+            .replace("{periodo_ciclo}", periodo_ciclo)
+            .replace("{prazo_retorno}", prazo_retorno)
+        )
+    else:
+        base_assunto, corpo = editor_email_faltas(periodo)
 
     print(f"\n  ✅ {len(envios)} envio(s) prontos:")
     for i, e in enumerate(envios[:5], 1):
@@ -797,10 +883,11 @@ def _confirmar_e_enviar(envios, nao_encontrados, pasta, periodo,
         for item in nao_encontrados:
             print(f"     - {item.get('arquivo', item.get('sigla', '?'))}  (sigla: {item.get('sigla', '?')})")
 
-    print(f"\n  Enviar {len(envios)} e-mail(s)? (s/n): ", end="")
-    if input().strip().lower() != "s":
-        print("  ❌ Cancelado pelo usuário.")
-        return
+    if not auto:
+        print(f"\n  Enviar {len(envios)} e-mail(s)? (s/n): ", end="")
+        if input().strip().lower() != "s":
+            print("  ❌ Cancelado pelo usuário.")
+            return {"sucesso": False, "cancelado": True}
 
     # Substitui variáveis específicas de faltas no corpo de cada envio
     envios_processados = []
@@ -814,18 +901,26 @@ def _confirmar_e_enviar(envios, nao_encontrados, pasta, periodo,
         )
         envios_processados.append({**envio, "_corpo_override": corpo_envio})
 
-    print("\n  ⏳ Iniciando envios...")
-    envios_relatorio, enviados_ok, erros_qtd = executar_lote_envios(
-        envios=envios_processados,
-        pasta=pasta,
-        base_assunto=base_assunto,
-        corpo=corpo,
-        periodo=periodo,
-        tipo="faltas",
-    )
+    if dry_run:
+        print(f"\n  🧪 [dry-run] Simulando envio — {len(envios_processados)} e-mail(s)... "
+              f"nenhum e-mail será enviado, nada será gravado no banco.")
+        envios_relatorio = [{**envio, "status_envio": "Simulado"} for envio in envios_processados]
+        enviados_ok = len(envios_relatorio)
+        erros_qtd = 0
+    else:
+        print("\n  ⏳ Iniciando envios...")
+        envios_relatorio, enviados_ok, erros_qtd = executar_lote_envios(
+            envios=envios_processados,
+            pasta=pasta,
+            base_assunto=base_assunto,
+            corpo=corpo,
+            periodo=periodo,
+            tipo="faltas",
+        )
 
+    prefixo_resumo = "🧪 [dry-run] " if dry_run else ""
     print(
-        f"\n  📊 RESUMO: ✅ {enviados_ok} enviados | "
+        f"\n  📊 {prefixo_resumo}RESUMO: ✅ {enviados_ok} enviados | "
         f"❌ {erros_qtd} erros | "
         f"⚠️ {len(nao_encontrados)} sem match"
     )
@@ -835,46 +930,297 @@ def _confirmar_e_enviar(envios, nao_encontrados, pasta, periodo,
         for item in nao_encontrados:
             print(f"     - {item['sigla']}")
 
-    salvar_historico(envios_relatorio)
+    duracao = None
+    if not dry_run:
+        salvar_historico(envios_relatorio)
 
-    # ── Governança: registrar fechamento e atualizar indicadores históricos ──
-    try:
-        data_conclusao = datetime.now().strftime("%Y-%m-%d %H:%M")
-        duracao = None
-        if data_inicio:
-            _ini = datetime.strptime(data_inicio, "%Y-%m-%d %H:%M")
-            _fim = datetime.strptime(data_conclusao, "%Y-%m-%d %H:%M")
-            duracao = int((_fim - _ini).total_seconds() / 60)
-        DB.salvar_fechamento({
-            "competencia":         periodo,
-            "tipo":                "faltas",
-            "responsavel":         RESPONSAVEL,
-            "data_inicio":         data_inicio,
-            "data_conclusao":      data_conclusao,
-            "duracao_minutos":     duracao,
-            "prazo_previsto":      prazo_previsto,
-            "filiais_esperadas":   filiais_esperadas,
-            "filiais_processadas": enviados_ok,
-            "total_ocorrencias":   sum(int(e.get("total_faltas") or 0) for e in envios_relatorio),
-        })
-        DB.registrar_historico_indicadores(periodo, "faltas", prazo_previsto, data_conclusao)
-        print(f"  📋 Governança registrada: {enviados_ok} filiais | {duracao} min")
-    except Exception as _e:
-        registrar_log(f"Erro ao registrar governança faltas: {_e}")
+        # ── Governança: registrar fechamento e atualizar indicadores históricos ──
+        try:
+            data_conclusao = agora_br().strftime("%Y-%m-%d %H:%M")
+            if data_inicio:
+                _ini = datetime.strptime(data_inicio, "%Y-%m-%d %H:%M")
+                _fim = datetime.strptime(data_conclusao, "%Y-%m-%d %H:%M")
+                duracao = int((_fim - _ini).total_seconds() / 60)
+            DB.salvar_fechamento({
+                "competencia":         periodo,
+                "tipo":                "faltas",
+                "responsavel":         RESPONSAVEL,
+                "data_inicio":         data_inicio,
+                "data_conclusao":      data_conclusao,
+                "duracao_minutos":     duracao,
+                "prazo_previsto":      prazo_previsto,
+                "filiais_esperadas":   filiais_esperadas,
+                "filiais_processadas": enviados_ok,
+                "total_ocorrencias":   sum(int(e.get("total_faltas") or 0) for e in envios_relatorio),
+            })
+            DB.registrar_historico_indicadores(periodo, "faltas", prazo_previsto, data_conclusao)
+            print(f"  📋 Governança registrada: {enviados_ok} filiais | {duracao} min")
+        except Exception as _e:
+            registrar_log(f"Erro ao registrar governança faltas: {_e}")
 
     html = gerar_relatorio_html_faltas(
         envios_relatorio, nao_encontrados, enviados_ok, erros_qtd)
     pasta_rel = os.path.join(_ROOT_DIR, "Projeto")
     os.makedirs(pasta_rel, exist_ok=True)
     relatorio_path = os.path.join(
-        pasta_rel, f"relatorio_faltas_{datetime.now().strftime('%Y%m%d_%H%M')}.html"
+        pasta_rel, f"relatorio_faltas_{agora_br().strftime('%Y%m%d_%H%M')}.html"
     )
     with open(relatorio_path, "w", encoding="utf-8") as f:
         f.write(html)
 
     print(f"\n  🎉 Relatório salvo: {relatorio_path}")
-    abrir_relatorio(relatorio_path)
+    if not auto:
+        abrir_relatorio(relatorio_path)
     print("  ✅ CONCLUÍDO!")
+
+    return {
+        "sucesso":        True if dry_run else erros_qtd == 0,
+        "dry_run":        dry_run,
+        "competencia":    periodo,
+        "enviados":       enviados_ok,
+        "erros":          erros_qtd,
+        "sem_mapeamento": len(nao_encontrados),
+        "total_faltas":   sum(int(e.get("total_faltas") or 0) for e in envios_relatorio),
+        "duracao_minutos": duracao,
+        "relatorio_html": relatorio_path,
+        "por_filial": [
+            {
+                "sigla":             e["sigla"],
+                "status":            e.get("status_envio"),
+                "total_faltas":      e.get("total_faltas"),
+                "qtd_colaboradores": e.get("qtd_colaboradores"),
+            }
+            for e in envios_relatorio
+        ],
+        "nao_encontrados": [n.get("sigla") for n in nao_encontrados],
+    }
+
+
+# =============================================================================
+# 🤖 MODO AUTOMÁTICO — chamadas não-interativas (n8n / Task Scheduler)
+# =============================================================================
+
+def executar_envio_faltas_individual_auto(pasta: str, caminho_mapeamento: str,
+                                          competencia: str, template: str = "1",
+                                          dry_run: bool = False) -> dict:
+    """
+    Versão não-interativa de executar_envio_faltas_individual(): recebe pasta
+    e mapeamento prontos em vez de abrir tkinter, e não pede confirmação.
+    Levanta RuntimeError com mensagem clara em caso de falha de validação.
+
+    Com dry_run=True: simula o envio (ver _confirmar_e_enviar) sem conectar
+    no SMTP nem gravar no banco.
+    """
+    data_inicio = agora_br().strftime("%Y-%m-%d %H:%M")
+    periodo = competencia
+
+    if not os.path.isdir(pasta):
+        raise RuntimeError(f"Pasta não encontrada: {pasta}")
+    if not os.path.isfile(caminho_mapeamento):
+        raise RuntimeError(f"Arquivo de mapeamento não encontrado: {caminho_mapeamento}")
+
+    arquivos = listar_arquivos_pasta(pasta)
+    if not arquivos:
+        raise RuntimeError(f"Nenhum arquivo encontrado na pasta: {pasta}")
+
+    mapeamento = ler_mapeamento_emails(caminho_mapeamento)
+    if not mapeamento:
+        raise RuntimeError(f"Arquivo de mapeamento vazio ou inválido: {caminho_mapeamento}")
+
+    envios, nao_encontrados = [], []
+    for arquivo in arquivos:
+        sigla = extrair_sigla_do_arquivo(arquivo, mapa_siglas=MAPA_SIGLA_CODIGO)
+        if sigla in mapeamento:
+            emails = mapeamento[sigla]
+            envios.append({
+                "arquivo": arquivo, "sigla": sigla,
+                "email": emails[0], "emails": emails,
+            })
+        else:
+            nao_encontrados.append({"arquivo": arquivo, "sigla": sigla})
+
+    if not envios:
+        raise RuntimeError("Nenhum arquivo correspondeu ao mapeamento.")
+
+    envios_lidos = []
+    for envio in envios:
+        caminho = os.path.join(pasta, envio["arquivo"])
+        resultado = contar_faltas_excel(caminho, sigla=envio["sigla"])
+        if resultado:
+            envio["qtd_colaboradores"] = resultado["qtd_colaboradores"]
+            envio["total_faltas"] = resultado["total_faltas"]
+            envio["qtd_registros"] = resultado["qtd_registros"]
+        else:
+            envio["qtd_colaboradores"] = None
+            envio["total_faltas"] = None
+            envio["qtd_registros"] = None
+
+        envio["periodo_referencia"] = periodo
+        envio["tipo_envio"] = "faltas"
+
+        grupos = (resultado or {}).get("grupos")
+        if not grupos:
+            envios_lidos.append(envio)
+            continue
+
+        for sigla_grupo, dados_grupo in grupos.items():
+            if sigla_grupo not in mapeamento:
+                nao_encontrados.append(
+                    {"arquivo": dados_grupo["arquivo"], "sigla": sigla_grupo})
+                continue
+            emails_grupo = mapeamento[sigla_grupo]
+            envios_lidos.append({
+                "arquivo":            dados_grupo["arquivo"],
+                "sigla":              sigla_grupo,
+                "email":              emails_grupo[0],
+                "emails":             emails_grupo,
+                "qtd_colaboradores":  dados_grupo["qtd_colaboradores"],
+                "total_faltas":       dados_grupo["total_faltas"],
+                "qtd_registros":      dados_grupo["qtd_registros"],
+                "periodo_referencia": periodo,
+                "tipo_envio":         "faltas",
+            })
+
+    envios = envios_lidos
+
+    return _confirmar_e_enviar(
+        envios, nao_encontrados, pasta, periodo,
+        data_inicio=data_inicio, prazo_previsto=None,
+        filiais_esperadas=len(mapeamento), auto=True, template=template,
+        dry_run=dry_run,
+    )
+
+
+def executar_envio_faltas_geral_auto(caminho_geral: str, caminho_mapeamento: str,
+                                     competencia: str, template: str = "1",
+                                     dry_run: bool = False) -> dict:
+    """
+    Versão não-interativa de executar_envio_faltas_geral(): recebe o arquivo
+    GERAL e o mapeamento prontos em vez de abrir tkinter, e não pede
+    confirmação. Levanta RuntimeError com mensagem clara em caso de falha.
+
+    Com dry_run=True: simula o envio (ver _confirmar_e_enviar) sem conectar
+    no SMTP nem gravar no banco.
+    """
+    data_inicio = agora_br().strftime("%Y-%m-%d %H:%M")
+    periodo = competencia
+
+    if not os.path.isfile(caminho_geral):
+        raise RuntimeError(f"Arquivo GERAL não encontrado: {caminho_geral}")
+    if not os.path.isfile(caminho_mapeamento):
+        raise RuntimeError(f"Arquivo de mapeamento não encontrado: {caminho_mapeamento}")
+
+    dados_geral = contar_faltas_geral(caminho_geral)
+    if not dados_geral:
+        raise RuntimeError(f"Não foi possível ler dados do arquivo GERAL: {caminho_geral}")
+
+    mapeamento = ler_mapeamento_emails(caminho_mapeamento)
+    if not mapeamento:
+        raise RuntimeError(f"Arquivo de mapeamento vazio ou inválido: {caminho_mapeamento}")
+
+    envios, nao_encontrados = [], []
+    pasta = os.path.dirname(caminho_geral)
+    nome_arquivo = os.path.basename(caminho_geral)
+
+    for codigo, dados_f in dados_geral.items():
+        sigla = dados_f["sigla"]
+        if sigla in mapeamento:
+            emails = mapeamento[sigla]
+            envios.append({
+                "arquivo":            nome_arquivo,
+                "sigla":              sigla,
+                "email":              emails[0],
+                "emails":             emails,
+                "qtd_colaboradores":  dados_f["qtd_colaboradores"],
+                "total_faltas":       dados_f["total_faltas"],
+                "qtd_registros":      dados_f["qtd_registros"],
+                "periodo_referencia": periodo,
+                "tipo_envio":         "faltas",
+            })
+        else:
+            nao_encontrados.append({"arquivo": nome_arquivo, "sigla": sigla})
+
+    if not envios:
+        raise RuntimeError("Nenhuma filial do arquivo GERAL correspondeu ao mapeamento.")
+
+    return _confirmar_e_enviar(
+        envios, nao_encontrados, pasta, periodo,
+        data_inicio=data_inicio, prazo_previsto=None,
+        filiais_esperadas=len(mapeamento), auto=True, template=template,
+        dry_run=dry_run,
+    )
+
+
+def _cli_faltas():
+    parser = argparse.ArgumentParser(
+        prog="envio_faltas.py",
+        description="Envio do relatório de faltas — modo interativo (padrão) "
+                    "ou automático (--auto, para n8n/Task Scheduler).",
+    )
+    parser.add_argument("--auto", action="store_true",
+                        help="Modo automático: não abre tkinter nem pede confirmação.")
+    parser.add_argument("--modo", choices=["individual", "geral"],
+                        help="Submodo do --auto: 'individual' (1 arquivo por filial) "
+                             "ou 'geral' (1 Excel com todas as filiais).")
+    parser.add_argument("--pasta", help="[modo individual] Pasta com os arquivos de falta por filial.")
+    parser.add_argument("--arquivo", help="[modo geral] Arquivo GERAL de faltas (todas as filiais).")
+    parser.add_argument("--mapeamento", help="Arquivo .txt/.csv de mapeamento SIGLA → e-mail.")
+    parser.add_argument("--competencia", help="Competência/período de referência, formato AAAA-MM.")
+    parser.add_argument("--template", default="1", choices=["1", "2"],
+                        help="Template de e-mail (padrão: 1).")
+    parser.add_argument("--dry-run", action="store_true",
+                        help="[--auto] Simula o envio: lê e conta os arquivos e gera o "
+                             "relatório HTML normalmente, mas não conecta no SMTP (nenhum "
+                             "e-mail é enviado de verdade) nem grava no banco. O JSON de "
+                             "saída ganha o campo 'dry_run': true.")
+    args = parser.parse_args()
+
+    if not args.auto:
+        try:
+            menu_faltas()
+        except KeyboardInterrupt:
+            print("\n\n  ✅ Cancelado pelo usuário.\n")
+        return
+
+    if args.modo not in ("individual", "geral"):
+        print("Erro: --auto requer --modo individual|geral.", file=sys.stderr)
+        sys.exit(1)
+    if not args.mapeamento or not args.competencia:
+        print("Erro: --auto requer --mapeamento e --competencia.", file=sys.stderr)
+        sys.exit(1)
+
+    try:
+        if args.modo == "individual":
+            if not args.pasta:
+                print("Erro: --modo individual requer --pasta.", file=sys.stderr)
+                sys.exit(1)
+            resultado = executar_envio_faltas_individual_auto(
+                pasta=args.pasta,
+                caminho_mapeamento=args.mapeamento,
+                competencia=args.competencia,
+                template=args.template,
+                dry_run=args.dry_run,
+            )
+        else:
+            if not args.arquivo:
+                print("Erro: --modo geral requer --arquivo.", file=sys.stderr)
+                sys.exit(1)
+            resultado = executar_envio_faltas_geral_auto(
+                caminho_geral=args.arquivo,
+                caminho_mapeamento=args.mapeamento,
+                competencia=args.competencia,
+                template=args.template,
+                dry_run=args.dry_run,
+            )
+    except Exception as e:
+        print(f"Erro: {e}", file=sys.stderr)
+        registrar_log(f"Erro envio_faltas --auto ({args.modo}): {e}")
+        sys.exit(1)
+
+    print("\n===RESULTADO_AUTO_JSON===")
+    print(json.dumps(resultado, ensure_ascii=False))
+    print("===FIM_RESULTADO_AUTO_JSON===")
+    sys.exit(0 if resultado.get("sucesso") else 1)
 
 
 # =============================================================================
@@ -1010,4 +1356,4 @@ def menu_faltas():
 
 
 if __name__ == "__main__":
-    menu_faltas()
+    _cli_faltas()

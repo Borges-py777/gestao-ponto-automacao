@@ -8,13 +8,6 @@ Execute: python envio_menu.py
 By: Lucas Borges
 ─────────────────────────────────────────────────────────────────────────────
 """
-from utils import (  # type: ignore[import-untyped]
-    resumo_geral,
-    abrir_dashboard,
-)
-from envio_avulso import executar_envio_avulso  # type: ignore[import-untyped]
-from envio_semanal import executar_envio_semanal, reler_divergencias_historico
-from envio_faltas import menu_faltas  # type: ignore[import-untyped]
 import os
 import sys
 from datetime import datetime
@@ -25,6 +18,14 @@ _ROOT_DIR = os.path.dirname(_PROJETO_DIR)                 # raiz do projeto
 # Adiciona Utils/ e Envio/ ao path para que os imports funcionem
 sys.path.insert(0, os.path.join(_ROOT_DIR, "Utils"))
 sys.path.insert(0, os.path.join(_ROOT_DIR, "Envio"))
+
+from envio_faltas import menu_faltas  # noqa: E402  type: ignore[import-untyped]
+from envio_semanal import executar_envio_semanal, reler_divergencias_historico  # noqa: E402
+from envio_avulso import executar_envio_avulso  # noqa: E402  type: ignore[import-untyped]
+from utils import (  # noqa: E402  type: ignore[import-untyped]
+    resumo_geral,
+    abrir_dashboard,
+)
 
 
 # =============================================================================

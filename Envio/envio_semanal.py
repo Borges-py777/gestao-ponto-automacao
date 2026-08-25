@@ -4,23 +4,23 @@ envio_semanal.py
 Rotina de envio semanal de divergências de ponto.
 Lê arquivos Excel/PDF, conta divergências por filial, envia por e-mail
 e salva o histórico em historico_envios.json.
+
+Modo interativo (padrão — sem alterações):
+  python envio_semanal.py            (chamado normalmente via envio_menu.py)
+
+Modo automático (para n8n / Task Scheduler — não abre tkinter, não pede
+confirmação, imprime um resumo em JSON entre marcadores e termina com
+exit code 0 (sucesso) ou 1 (falha)):
+  python envio_semanal.py --auto --pasta "C:\\caminho\\excel" \\
+      --mapeamento "C:\\caminho\\mapeamento.csv" --competencia "2026-08"
+
 By: LuCa$
 ─────────────────────────────────────────────────────────────────────────────
 Dependências: pip install openpyxl python-dotenv
 ─────────────────────────────────────────────────────────────────────────────
 """
 
-from db_manager import DB  # type: ignore[import-untyped]
-from utils import (  # type: ignore[import-untyped]
-    REMETENTE, NOME_EMPRESA, SCRIPT_DIR, HISTORICO_PATH, MAX_TENTATIVAS, RESPONSAVEL,
-    registrar_log, logo_para_base64, CAMINHO_LOGO,
-    selecionar_pasta, selecionar_arquivo,
-    ler_mapeamento_emails, extrair_sigla_do_arquivo, listar_arquivos_pasta,
-    salvar_historico, carregar_historico,
-    alertas_pendentes,
-    executar_lote_envios, abrir_relatorio,
-    separar_grupos_cdpa, gerar_excel_grupo,
-)
+import argparse
 import os
 import sys
 import json
@@ -37,12 +37,25 @@ _ENVIO_DIR = os.path.dirname(os.path.abspath(__file__))
 _ROOT_DIR = os.path.dirname(_ENVIO_DIR)
 sys.path.insert(0, os.path.join(_ROOT_DIR, "Utils"))
 
+from db_manager import DB  # noqa: E402  type: ignore[import-untyped]
+from tempo_br import agora_br  # noqa: E402  type: ignore[import-untyped]
+from utils import (  # noqa: E402  type: ignore[import-untyped]
+    REMETENTE, NOME_EMPRESA, SCRIPT_DIR, HISTORICO_PATH, MAX_TENTATIVAS, RESPONSAVEL,
+    registrar_log, logo_para_base64, CAMINHO_LOGO,
+    selecionar_pasta, selecionar_arquivo,
+    ler_mapeamento_emails, extrair_sigla_do_arquivo, listar_arquivos_pasta,
+    salvar_historico, carregar_historico,
+    alertas_pendentes,
+    executar_lote_envios, abrir_relatorio,
+    separar_grupos_cdpa, gerar_excel_grupo,
+)
+
 
 # =============================================================================
 # 🗺️  MAPEAMENTO SIGLA → CÓDIGO DE FILIAL
 # =============================================================================
 
-from filiais import MAPA_SIGLA_CODIGO  # type: ignore[import-untyped]
+from filiais import MAPA_SIGLA_CODIGO, codigo_por_sigla  # type: ignore[import-untyped]
 
 
 # =============================================================================
@@ -99,7 +112,7 @@ def contar_divergencias_excel(caminho_arquivo: str, sigla: str | None = None) ->
             caminho_leitura = caminho_arquivo
 
         codigos_filtro = _ler_codigo_filtro_excel(caminho_leitura)
-        codigo_mapa = MAPA_SIGLA_CODIGO.get(sigla.upper()) if sigla else None
+        codigo_mapa = codigo_por_sigla(sigla) if sigla else None
         if codigos_filtro:
             codigo_filial = codigos_filtro[0]
             if codigo_mapa and _norm_cod(codigo_filial) != _norm_cod(codigo_mapa):
@@ -243,7 +256,8 @@ TEMPLATES = {
         "assunto": "Divergência de Ponto – {sigla}",
         "corpo": (
             "Prezado(a),\n\n"
-            "Identificamos divergências no registro de ponto da filial {sigla}.\n"
+            "Identificamos divergências no registro de ponto da filial {sigla}, "
+            "referentes ao período de {periodo}.\n"
             "Solicitamos análise e regularização até {prazo}.\n\n"
             "Atenciosamente,\nDepartamento de Pessoal – {empresa}"
         ),
@@ -256,7 +270,7 @@ TEMPLATES = {
 }
 
 
-def editor_email_semanal() -> tuple:
+def editor_email_semanal(periodo: str = "") -> tuple:
     print("\n" + "=" * 60)
     print("  📧 CONFIGURAR E-MAIL — SEMANAL")
     print("=" * 60)
@@ -265,7 +279,7 @@ def editor_email_semanal() -> tuple:
 
     escolha = input("  Template (1/2/3): ").strip() or "1"
     template = TEMPLATES.get(escolha, TEMPLATES["1"])
-    prazo = (datetime.now() + timedelta(days=3)).strftime("%d/%m/%Y")
+    prazo = (agora_br() + timedelta(days=3)).strftime("%d/%m/%Y")
 
     if template["assunto"] is None:
         base_assunto = input("  Assunto: ").strip(
@@ -285,6 +299,7 @@ def editor_email_semanal() -> tuple:
             template["corpo"]
             .replace("{empresa}", NOME_EMPRESA)
             .replace("{prazo}", prazo)
+            .replace("{periodo}", periodo or "—")
         )
 
     print(f"\n  ✓ Assunto: '{base_assunto}' | Corpo OK")
@@ -305,7 +320,7 @@ def gerar_relatorio_html_semanal(envios_relatorio, nao_encontrados, enviados, er
         f'<div style="display:flex;align-items:center;justify-content:center;gap:30px;margin-bottom:20px;">'
         f'<img src="{logo_base64}" style="height:100px;border-radius:12px;">'
         f'<div><h1 style="color:#1e3a8a;font-size:2.5rem;">{NOME_EMPRESA}</h1>'
-        f'<p style="color:#64748b;">Resultado do Envio — {datetime.now().strftime("%d/%m/%Y às %H:%M")}</p></div></div>'
+        f'<p style="color:#64748b;">Resultado do Envio — {agora_br().strftime("%d/%m/%Y às %H:%M")}</p></div></div>'
         if logo_base64
         else f'<h1 style="color:#1e3a8a">{NOME_EMPRESA} — Resultado do Envio</h1>'
     )
@@ -485,7 +500,7 @@ def executar_envio_semanal():
     print("  📅 ENVIO SEMANAL — Divergências de Ponto")
     print("=" * 70)
 
-    data_inicio = datetime.now().strftime("%Y-%m-%d %H:%M")
+    data_inicio = agora_br().strftime("%Y-%m-%d %H:%M")
 
     # Descobre automaticamente o ciclo de fechamento vigente (12 do mês
     # anterior → 11 do mês da competência) a partir da data de hoje. Tanto o
@@ -630,7 +645,7 @@ def executar_envio_semanal():
             print(
                 f"     - {item['arquivo']}  (sigla detectada: {item['sigla']})")
 
-    base_assunto, corpo = editor_email_semanal()
+    base_assunto, corpo = editor_email_semanal(ciclo_atual)
 
     print(f"\n  Enviar {len(envios)} e-mail(s)? (s/n): ", end="")
     if input().strip().lower() != "s":
@@ -659,7 +674,7 @@ def executar_envio_semanal():
 
     # ── Governança: registrar fechamento e atualizar indicadores históricos ──
     try:
-        data_conclusao = datetime.now().strftime("%Y-%m-%d %H:%M")
+        data_conclusao = agora_br().strftime("%Y-%m-%d %H:%M")
         _ini = datetime.strptime(data_inicio, "%Y-%m-%d %H:%M")
         _fim = datetime.strptime(data_conclusao, "%Y-%m-%d %H:%M")
         duracao = int((_fim - _ini).total_seconds() / 60)
@@ -688,7 +703,7 @@ def executar_envio_semanal():
     # cria a pasta se ainda não existir
     os.makedirs(pasta_relatorio, exist_ok=True)
     relatorio_path = os.path.join(
-        pasta_relatorio, f"relatorio_semanal_{datetime.now().strftime('%Y%m%d_%H%M')}.html"
+        pasta_relatorio, f"relatorio_semanal_{agora_br().strftime('%Y%m%d_%H%M')}.html"
     )
     with open(relatorio_path, "w", encoding="utf-8") as f:
         f.write(html)
@@ -696,3 +711,256 @@ def executar_envio_semanal():
     print(f"\n  🎉 Relatório salvo: {relatorio_path}")
     abrir_relatorio(relatorio_path)
     print("  ✅ CONCLUÍDO!")
+
+
+# =============================================================================
+# 🤖 MODO AUTOMÁTICO — chamada não-interativa (n8n / Task Scheduler)
+# =============================================================================
+
+def executar_envio_semanal_auto(pasta: str, caminho_mapeamento: str,
+                                competencia: str, template: str = "1",
+                                dry_run: bool = False) -> dict:
+    """
+    Versão não-interativa de executar_envio_semanal(): recebe pasta,
+    mapeamento e competência prontos, não abre tkinter, não pede confirmação
+    e não abre o relatório no navegador. Reaproveita as mesmas funções de
+    contagem/envio/governança da rotina interativa.
+
+    Com dry_run=True: executa toda a leitura/contagem e gera o relatório
+    HTML normalmente, mas não conecta no SMTP (nenhum e-mail é enviado de
+    verdade) e não grava nada no banco (nem histórico, nem governança).
+    Usado para validar a mecânica do script (--auto --dry-run) sem efeitos
+    colaterais reais.
+
+    Levanta RuntimeError com mensagem clara em caso de falha de validação
+    (pasta/arquivo inexistente, mapeamento vazio, nenhum arquivo casado).
+    Retorna um dict-resumo — em modo normal, "sucesso" é True apenas se
+    nenhum e-mail falhou; em dry_run, "sucesso" é True se a simulação
+    completou sem erro de validação.
+    """
+    data_inicio = agora_br().strftime("%Y-%m-%d %H:%M")
+    periodo = competencia
+
+    if not os.path.isdir(pasta):
+        raise RuntimeError(f"Pasta não encontrada: {pasta}")
+    if not os.path.isfile(caminho_mapeamento):
+        raise RuntimeError(f"Arquivo de mapeamento não encontrado: {caminho_mapeamento}")
+
+    ciclo_atual = DB.calcular_ciclo_fechamento(periodo).get("ciclo_fechamento") or "—"
+
+    arquivos = listar_arquivos_pasta(pasta)
+    if not arquivos:
+        raise RuntimeError(f"Nenhum arquivo encontrado na pasta: {pasta}")
+
+    mapeamento = ler_mapeamento_emails(caminho_mapeamento)
+    if not mapeamento:
+        raise RuntimeError(f"Arquivo de mapeamento vazio ou inválido: {caminho_mapeamento}")
+
+    envios, nao_encontrados = [], []
+    for arquivo in arquivos:
+        sigla = extrair_sigla_do_arquivo(arquivo, mapa_siglas=MAPA_SIGLA_CODIGO)
+        if sigla in mapeamento:
+            emails = mapeamento[sigla]
+            envios.append({
+                "arquivo": arquivo, "sigla": sigla,
+                "email": emails[0], "emails": emails,
+            })
+        else:
+            nao_encontrados.append({"arquivo": arquivo, "sigla": sigla})
+
+    if not envios:
+        raise RuntimeError("Nenhum arquivo correspondeu ao mapeamento.")
+
+    envios_lidos = []
+    for envio in envios:
+        caminho = os.path.join(pasta, envio["arquivo"])
+        resultado = contar_divergencias_excel(caminho, sigla=envio["sigla"])
+        if resultado:
+            envio["qtd_divergencias"] = resultado["qtd_divergencias"]
+            envio["aba_lida"] = resultado["aba_lida"]
+            envio["por_tipo"] = resultado.get("por_tipo", {})
+        else:
+            envio["qtd_divergencias"] = None
+            envio["aba_lida"] = ""
+            envio["por_tipo"] = {}
+
+        envio["periodo_referencia"] = periodo
+        envio["tipo_envio"] = "semanal"
+
+        grupos = (resultado or {}).get("grupos")
+        if not grupos:
+            envios_lidos.append(envio)
+            continue
+
+        for sigla_grupo, dados_grupo in grupos.items():
+            if sigla_grupo not in mapeamento:
+                nao_encontrados.append(
+                    {"arquivo": dados_grupo["arquivo"], "sigla": sigla_grupo})
+                continue
+            emails_grupo = mapeamento[sigla_grupo]
+            envios_lidos.append({
+                "arquivo":            dados_grupo["arquivo"],
+                "sigla":              sigla_grupo,
+                "email":              emails_grupo[0],
+                "emails":             emails_grupo,
+                "qtd_divergencias":   dados_grupo["qtd_divergencias"],
+                "aba_lida":           dados_grupo["aba_lida"],
+                "por_tipo":           dados_grupo["por_tipo"],
+                "periodo_referencia": periodo,
+                "tipo_envio":         "semanal",
+            })
+
+    envios = envios_lidos
+
+    template_info = TEMPLATES.get(template, TEMPLATES["1"])
+    if template_info["assunto"] is None:
+        raise RuntimeError(
+            "Template 'personalizado' (3) exige corpo definido manualmente — "
+            "use template 1 ou 2 no modo --auto."
+        )
+    prazo = (agora_br() + timedelta(days=3)).strftime("%d/%m/%Y")
+    base_assunto = template_info["assunto"]
+    corpo = (
+        template_info["corpo"]
+        .replace("{empresa}", NOME_EMPRESA)
+        .replace("{prazo}", prazo)
+        .replace("{periodo}", ciclo_atual)
+    )
+
+    if dry_run:
+        print(f"\n  🧪 [dry-run] Simulando envio — competência {periodo} (ciclo: {ciclo_atual})... "
+              f"nenhum e-mail será enviado, nada será gravado no banco.")
+        envios_relatorio = [{**envio, "status_envio": "Simulado"} for envio in envios]
+        enviados_ok = len(envios_relatorio)
+        erros_qtd = 0
+        duracao = None
+    else:
+        print(f"\n  ⏳ [auto] Iniciando envios — competência {periodo} (ciclo: {ciclo_atual})...")
+        envios_relatorio, enviados_ok, erros_qtd = executar_lote_envios(
+            envios=envios,
+            pasta=pasta,
+            base_assunto=base_assunto,
+            corpo=corpo,
+            periodo=periodo,
+            tipo="semanal",
+        )
+
+        salvar_historico(envios_relatorio)
+
+        duracao = None
+        try:
+            data_conclusao = agora_br().strftime("%Y-%m-%d %H:%M")
+            _ini = datetime.strptime(data_inicio, "%Y-%m-%d %H:%M")
+            _fim = datetime.strptime(data_conclusao, "%Y-%m-%d %H:%M")
+            duracao = int((_fim - _ini).total_seconds() / 60)
+            DB.salvar_fechamento({
+                "competencia":         periodo,
+                "tipo":                "divergencias",
+                "responsavel":         RESPONSAVEL,
+                "data_inicio":         data_inicio,
+                "data_conclusao":      data_conclusao,
+                "duracao_minutos":     duracao,
+                "prazo_previsto":      None,
+                "filiais_esperadas":   len(mapeamento),
+                "filiais_processadas": enviados_ok,
+                "total_ocorrencias":   sum(int(e.get("qtd_divergencias") or 0) for e in envios_relatorio),
+            })
+            DB.registrar_historico_indicadores(periodo, "divergencias", None, data_conclusao)
+        except Exception as _e:
+            registrar_log(f"Erro ao registrar governança semanal (auto): {_e}")
+
+    html = gerar_relatorio_html_semanal(
+        envios_relatorio, nao_encontrados, enviados_ok, erros_qtd)
+    pasta_relatorio = os.path.join(_ROOT_DIR, "Projeto")
+    os.makedirs(pasta_relatorio, exist_ok=True)
+    relatorio_path = os.path.join(
+        pasta_relatorio, f"relatorio_semanal_{agora_br().strftime('%Y%m%d_%H%M')}.html"
+    )
+    with open(relatorio_path, "w", encoding="utf-8") as f:
+        f.write(html)
+
+    prefixo_resumo = "🧪 [dry-run] " if dry_run else ""
+    print(f"  📊 {prefixo_resumo}RESUMO: ✅ {enviados_ok} enviados | ❌ {erros_qtd} erros | ⚠️ {len(nao_encontrados)} sem match")
+    print(f"  🎉 Relatório salvo: {relatorio_path}")
+
+    return {
+        "sucesso":            True if dry_run else erros_qtd == 0,
+        "dry_run":            dry_run,
+        "competencia":        periodo,
+        "ciclo_fechamento":   ciclo_atual,
+        "enviados":           enviados_ok,
+        "erros":              erros_qtd,
+        "sem_mapeamento":     len(nao_encontrados),
+        "total_divergencias": sum(int(e.get("qtd_divergencias") or 0) for e in envios_relatorio),
+        "duracao_minutos":    duracao,
+        "relatorio_html":     relatorio_path,
+        "por_filial": [
+            {
+                "sigla":             e["sigla"],
+                "status":            e.get("status_envio"),
+                "qtd_divergencias":  e.get("qtd_divergencias"),
+            }
+            for e in envios_relatorio
+        ],
+        "nao_encontrados": [n.get("sigla") for n in nao_encontrados],
+    }
+
+
+def _cli_semanal():
+    parser = argparse.ArgumentParser(
+        prog="envio_semanal.py",
+        description="Envio semanal de divergências de ponto — modo interativo "
+                    "(padrão) ou automático (--auto, para n8n/Task Scheduler).",
+    )
+    parser.add_argument("--auto", action="store_true",
+                        help="Modo automático: não abre tkinter nem pede confirmação. "
+                             "Requer --pasta, --mapeamento e --competencia.")
+    parser.add_argument("--pasta", help="Pasta com os arquivos Excel/PDF por filial.")
+    parser.add_argument("--mapeamento", help="Arquivo .txt/.csv de mapeamento SIGLA → e-mail.")
+    parser.add_argument("--competencia", help="Competência do ciclo de fechamento, formato AAAA-MM.")
+    parser.add_argument("--template", default="1", choices=["1", "2"],
+                        help="Template de e-mail (padrão: 1).")
+    parser.add_argument("--dry-run", action="store_true",
+                        help="[--auto] Simula o envio: lê e conta os arquivos e gera o "
+                             "relatório HTML normalmente, mas não conecta no SMTP (nenhum "
+                             "e-mail é enviado de verdade) nem grava no banco. O JSON de "
+                             "saída ganha o campo 'dry_run': true.")
+    args = parser.parse_args()
+
+    if not args.auto:
+        try:
+            executar_envio_semanal()
+        except KeyboardInterrupt:
+            print("\n\n  ✅ Cancelado pelo usuário.\n")
+        return
+
+    faltando = [nome for nome, val in (
+        ("--pasta", args.pasta),
+        ("--mapeamento", args.mapeamento),
+        ("--competencia", args.competencia),
+    ) if not val]
+    if faltando:
+        print(f"Erro: --auto requer {', '.join(faltando)}.", file=sys.stderr)
+        sys.exit(1)
+
+    try:
+        resultado = executar_envio_semanal_auto(
+            pasta=args.pasta,
+            caminho_mapeamento=args.mapeamento,
+            competencia=args.competencia,
+            template=args.template,
+            dry_run=args.dry_run,
+        )
+    except Exception as e:
+        print(f"Erro: {e}", file=sys.stderr)
+        registrar_log(f"Erro envio_semanal --auto: {e}")
+        sys.exit(1)
+
+    print("\n===RESULTADO_AUTO_JSON===")
+    print(json.dumps(resultado, ensure_ascii=False))
+    print("===FIM_RESULTADO_AUTO_JSON===")
+    sys.exit(0 if resultado["sucesso"] else 1)
+
+
+if __name__ == "__main__":
+    _cli_semanal()

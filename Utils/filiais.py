@@ -17,7 +17,7 @@ MAPA_SIGLA_CODIGO: dict[str, str] = {
     "CDMTZ": "01001001", "CNP": "01001014", "CNR": "01001072", "CNZ": "01001102",
     "COL": "01001058", "COM": "03009031", "CON": "01001053", "COX": "01001015",
     "CPA": "01001035", "CRI": "01006061", "CVE": "01001016", "D&D": "04014001",
-    "DIST": "03008030", "DLR": "02007029", "DTO": "01001018", "FOR": "01006055",
+    "DLR": "02007029", "DTO": "01001018", "FOR": "01006055",
     "FS1": "01006075", "FS2": "01006076", "GN2": "01006043", "GN3": "01006047",
     "GN4": "01006054", "GNA": "01006027", "GOA": "01006060", "GUA": "01001009",
     "GUR": "01008088", "IMP": "01008079", "ITA": "01007073", "ITU": "01006042",
@@ -47,3 +47,18 @@ MAPA_DEPTO_SIGLA_CDPA: dict[str, str] = {
     "64": "ALT", "65": "MTB", "66": "BL1",
     "67": "BL2", "68": "CAS", "69": "PRG",
 }
+
+# Siglas que aparecem no nome de arquivos exportados mas não correspondem à
+# sigla oficial da filial em MAPA_SIGLA_CODIGO (variação de digitação de quem
+# gera o arquivo). Mapeia sigla-do-arquivo → sigla oficial.
+ALIAS_SIGLA: dict[str, str] = {
+    "QRA": "QRE",
+    "ITB": "ITA",
+}
+
+
+def codigo_por_sigla(sigla: str) -> str | None:
+    """Resolve o código de filial a partir de uma sigla, aceitando aliases
+    conhecidos (ex.: 'QRA' → código de 'QRE')."""
+    sigla = sigla.upper()
+    return MAPA_SIGLA_CODIGO.get(sigla) or MAPA_SIGLA_CODIGO.get(ALIAS_SIGLA.get(sigla, ""))

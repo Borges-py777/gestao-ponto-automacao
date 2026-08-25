@@ -42,6 +42,7 @@ import threading
 from datetime import datetime, timedelta
 
 from database import get_connection, SqlConnection
+from tempo_br import agora_br
 
 # Formato de competência aceito para cálculo de ciclo: 'AAAA-MM'
 _COMPETENCIA_RE = re.compile(r"^\d{4}-\d{2}$")
@@ -430,7 +431,7 @@ def registrar_divergencia_manual(
     """
     criar_tabelas()
     ciclo = calcular_ciclo_fechamento(mes)["ciclo_fechamento"]
-    agora = datetime.now().strftime("%Y-%m-%d %H:%M")
+    agora = agora_br().strftime("%Y-%m-%d %H:%M")
 
     with _lock:
         with _conn() as con:
@@ -1011,7 +1012,7 @@ def competencia_do_ciclo_atual(referencia: datetime | None = None) -> str:
     importado, tanto no envio parcial quanto no envio consolidado do
     mesmo ciclo (ambos caem na mesma competência).
     """
-    ref = referencia or datetime.now()
+    ref = referencia or agora_br()
     if ref.day <= 11:
         ano, mes = ref.year, ref.month
     else:
@@ -1344,7 +1345,7 @@ def _extrair_mes(data_str: str) -> str:
     """Extrai 'AAAA-MM' de uma string de data. Ex: '2026-06-02 15:20' → '2026-06'"""
     if data_str and len(data_str) >= 7:
         return data_str[:7]
-    return datetime.now().strftime("%Y-%m")
+    return agora_br().strftime("%Y-%m")
 
 
 def info_banco() -> dict:
@@ -1385,7 +1386,7 @@ def fazer_backup(forcar: bool = False) -> str | None:
         return None
 
     os.makedirs(BACKUP_DIR, exist_ok=True)
-    nome_backup = f"gestao_ponto_{datetime.now().strftime('%Y-%m-%d')}.db"
+    nome_backup = f"gestao_ponto_{agora_br().strftime('%Y-%m-%d')}.db"
     caminho_backup = os.path.join(BACKUP_DIR, nome_backup)
 
     if not forcar and os.path.exists(caminho_backup):
@@ -1415,7 +1416,7 @@ def _limpar_backups_antigos():
     """Remove backups com mais de BACKUP_RETENCAO dias."""
     if not os.path.isdir(BACKUP_DIR):
         return
-    limite = datetime.now() - timedelta(days=BACKUP_RETENCAO)
+    limite = agora_br() - timedelta(days=BACKUP_RETENCAO)
     for arq in os.listdir(BACKUP_DIR):
         if not arq.startswith("gestao_ponto_") or not arq.endswith(".db"):
             continue
@@ -1474,7 +1475,7 @@ def registrar_log(mensagem: str):
         os.makedirs(log_dir, exist_ok=True)
         log_path = os.path.join(log_dir, "db_manager.log")
         with open(log_path, "a", encoding="utf-8") as f:
-            f.write(f"[{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] {mensagem}\n")
+            f.write(f"[{agora_br().strftime('%Y-%m-%d %H:%M:%S')}] {mensagem}\n")
     except Exception:
         pass
 

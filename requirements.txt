@@ -5,3 +5,7 @@ openpyxl>=3.1.5
 python-dotenv>=1.2.2
 psutil>=6.0.0
 psycopg2-binary>=2.9.9
+tzdata>=2024.1
+# tzdata: Windows nao empacota o banco IANA de fusos horarios; necessario
+# para Utils/tempo_br.py (zoneinfo "America/Sao_Paulo") resolver certo em
+# qualquer maquina/servico (ex: runner do n8n em UTC).

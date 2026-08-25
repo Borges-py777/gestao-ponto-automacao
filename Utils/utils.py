@@ -38,6 +38,8 @@ from email import encoders
 from tkinter import Tk, filedialog
 from datetime import datetime, timedelta
 
+from tempo_br import agora_br
+
 # ── Caminhos base (precisam vir antes do load_dotenv) ────────────────────
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))   # …/Utils/
 ROOT_DIR = os.path.dirname(SCRIPT_DIR)                   # raiz do projeto
@@ -110,7 +112,7 @@ def _checar_senha():
 def registrar_log(mensagem: str):
     """Grava erros em log com timestamp."""
     with open(LOG_PATH, "a", encoding="utf-8") as f:
-        f.write(f"[{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] {mensagem}\n")
+        f.write(f"[{agora_br().strftime('%Y-%m-%d %H:%M:%S')}] {mensagem}\n")
 
 
 # =============================================================================
@@ -566,7 +568,7 @@ def executar_lote_envios(
             "arquivo":            nome_arquivo,
             "sigla":              envio["sigla"],
             "email":              ", ".join(destinatarios),
-            "data_envio":         datetime.now().strftime("%Y-%m-%d %H:%M"),
+            "data_envio":         agora_br().strftime("%Y-%m-%d %H:%M"),
             "respondeu":          False,
             "data_resposta":      None,
             "ajustado":           False,
@@ -672,7 +674,7 @@ def salvar_historico(novos_registros: list):
 
 def alertas_pendentes() -> list:
     historico = carregar_historico()
-    limite = datetime.now() - timedelta(days=DIAS_LIMITE_REENVIO)
+    limite = agora_br() - timedelta(days=DIAS_LIMITE_REENVIO)
     vencidos = []
     for h in historico:
         if h.get("status_final") in ("Aguardando Resposta", "Aguardando Ajuste"):
@@ -864,14 +866,14 @@ def abrir_relatorio(caminho: str):
 # =============================================================================
 
 def periodo_semanal_atual() -> str:
-    return datetime.now().strftime("%Y-W%V")
+    return agora_br().strftime("%Y-W%V")
 
 
 def periodo_mensal_atual() -> str:
-    return datetime.now().strftime("%Y-%m")
+    return agora_br().strftime("%Y-%m")
 
 
 def periodo_trimestral_atual() -> str:
-    mes = datetime.now().month
+    mes = agora_br().month
     trimestre = (mes - 1) // 3 + 1
-    return f"{datetime.now().year}-T{trimestre}"
+    return f"{agora_br().year}-T{trimestre}"
