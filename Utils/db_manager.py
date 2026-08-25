@@ -896,10 +896,10 @@ def recalcular_historico_todos() -> dict:
     resultado = {"divergencias": 0, "faltas": 0}
 
     with _conn() as con:
-        meses_div = [r[0] for r in con.execute(
+        meses_div = [r["mes_referencia"] for r in con.execute(
             "SELECT DISTINCT mes_referencia FROM envios_divergencias ORDER BY mes_referencia"
         ).fetchall()]
-        meses_fal = [r[0] for r in con.execute(
+        meses_fal = [r["mes_referencia"] for r in con.execute(
             "SELECT DISTINCT mes_referencia FROM envios_faltas ORDER BY mes_referencia"
         ).fetchall()]
 
@@ -1213,10 +1213,10 @@ def recalcular_todos_fechamentos() -> dict:
     criar_tabelas()
 
     with _conn() as con:
-        meses_div = [r[0] for r in con.execute(
+        meses_div = [r["mes_referencia"] for r in con.execute(
             "SELECT DISTINCT mes_referencia FROM envios_divergencias ORDER BY mes_referencia"
         ).fetchall()]
-        meses_fal = [r[0] for r in con.execute(
+        meses_fal = [r["mes_referencia"] for r in con.execute(
             "SELECT DISTINCT mes_referencia FROM envios_faltas ORDER BY mes_referencia"
         ).fetchall()]
 
@@ -1286,10 +1286,10 @@ def recalcular_todos_resumos_mensais() -> dict:
     criar_tabelas()
     with _lock:
         with _conn() as con:
-            meses_div = [r[0] for r in con.execute(
+            meses_div = [r["mes_referencia"] for r in con.execute(
                 "SELECT DISTINCT mes_referencia FROM envios_divergencias"
             ).fetchall()]
-            meses_fal = [r[0] for r in con.execute(
+            meses_fal = [r["mes_referencia"] for r in con.execute(
                 "SELECT DISTINCT mes_referencia FROM envios_faltas"
             ).fetchall()]
 
