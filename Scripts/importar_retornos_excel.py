@@ -489,6 +489,11 @@ Exemplos:
                         help="Qual linha tem os cabeçalhos (padrão: 1). Use 2 para o Relatório de Faltas GERAL.")
     parser.add_argument("--tipo", default="faltas", choices=["faltas", "divergencias"],
                         help="Tipo de registro (padrão: faltas).")
+    parser.add_argument("--data", default=None, dest="data_resposta",
+                        help="Data real da resposta/fechamento, 'YYYY-MM-DD' ou "
+                             "'YYYY-MM-DD HH:MM' (ex: 2026-08-21). Use quando o "
+                             "import for feito depois do fechamento real — sem "
+                             "isso, a data gravada é a de hoje (data do import).")
     parser.add_argument("--aba", default=None, help="Nome da aba (padrão: primeira aba).")
     parser.add_argument("--dry-run", action="store_true",
                         help="Mostra o resultado sem salvar no banco.")
@@ -520,6 +525,16 @@ Exemplos:
     if not os.path.exists(args.arquivo):
         print(f"\n  Erro: arquivo não encontrado: {args.arquivo}")
         sys.exit(1)
+
+    # ── Valida e normaliza --data (data real da resposta, se informada) ────
+    data_resposta_final: str | None = None
+    if args.data_resposta:
+        bruto = args.data_resposta.strip()
+        m = re.match(r"^(\d{4}-\d{2}-\d{2})(?:\s+(\d{2}:\d{2}))?$", bruto)
+        if not m:
+            print(f"\n  Erro: --data inválida ({bruto!r}). Use 'YYYY-MM-DD' ou 'YYYY-MM-DD HH:MM'.")
+            sys.exit(1)
+        data_resposta_final = f"{m.group(1)} {m.group(2) or '00:00'}"
 
     # ── Modo inspeção ─────────────────────────────────────────────────────
     if args.inspecionar:
@@ -596,6 +611,8 @@ Exemplos:
     print(f"  Cabeçalho    : linha {args.linha_header}")
     if args.mes:
         print(f"  Mês          : {args.mes}")
+    if data_resposta_final:
+        print(f"  Data resposta: {data_resposta_final}  (informada via --data)")
     if args.dry_run:
         print(f"  Modo         : DRY-RUN")
     print()
@@ -699,7 +716,7 @@ Exemplos:
             print("  Cancelado.")
             return
 
-    resultado = aplicar_retornos(com_retorno, estado_antes=estado_antes)
+    resultado = aplicar_retornos(com_retorno, data_resposta=data_resposta_final, estado_antes=estado_antes)
     print(f"\n  Atualizadas : {resultado['atualizados']}")
     print(f"  Não achadas : {resultado['ignorados']}")
     for e in resultado["erros"]:
