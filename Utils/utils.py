@@ -321,7 +321,13 @@ def separar_grupos_cdpa(todas_linhas, header_idx: int, cabecalho: list,
         sigla_real = MAPA_DEPTO_SIGLA_CDPA.get(cod_depto, "CDPA")
         grupos.setdefault(sigla_real, []).append(linha)
 
-    return grupos or None
+    # Nada foi redistribuído: todas as linhas caíram no default "CDPA" (típico
+    # no Relatório de Divergências, onde a coluna de departamento existe mas
+    # vem vazia). Sem split real — retorna None para o fluxo normal seguir,
+    # sem gerar um arquivo "CDPA_<origem>.xlsx" duplicado a cada execução.
+    if not grupos or set(grupos) == {"CDPA"}:
+        return None
+    return grupos
 
 
 def gerar_excel_grupo(caminho_origem: str, todas_linhas, header_idx: int,
