@@ -721,10 +721,14 @@ def executar_envio_semanal_auto(pasta: str, caminho_mapeamento: str,
                                 competencia: str, template: str = "1",
                                 dry_run: bool = False) -> dict:
     """
-    Versão não-interativa de executar_envio_semanal(): recebe pasta,
-    mapeamento e competência prontos, não abre tkinter, não pede confirmação
-    e não abre o relatório no navegador. Reaproveita as mesmas funções de
+    Versão não-interativa de executar_envio_semanal(): recebe pasta e
+    mapeamento prontos, não abre tkinter, não pede confirmação e não abre o
+    relatório no navegador. Reaproveita as mesmas funções de
     contagem/envio/governança da rotina interativa.
+
+    A competência NÃO vem do parâmetro: é sempre o ciclo de fechamento
+    vigente (DB.competencia_do_ciclo_atual()). O parâmetro `competencia` é
+    só um palpite — se divergir do ciclo vigente, é ignorado com um aviso.
 
     Com dry_run=True: executa toda a leitura/contagem e gera o relatório
     HTML normalmente, mas não conecta no SMTP (nenhum e-mail é enviado de
@@ -739,7 +743,19 @@ def executar_envio_semanal_auto(pasta: str, caminho_mapeamento: str,
     completou sem erro de validação.
     """
     data_inicio = agora_br().strftime("%Y-%m-%d %H:%M")
-    periodo = competencia
+
+    # O envio semanal é sempre sobre o ciclo de fechamento vigente (dia 12 do
+    # mês anterior → dia 11 deste mês). O n8n passa --competencia como o mês
+    # corrente do calendário ($now.format('yyyy-MM')), que fica um ciclo atrás
+    # sempre que a rotina roda depois do dia 11. Derivamos do relógio da
+    # máquina (mesma lógica do menu interativo) e tratamos --competencia como
+    # um palpite: se não bater com o ciclo vigente, avisamos e seguimos com o
+    # vigente.
+    periodo_vigente = DB.competencia_do_ciclo_atual()
+    if competencia and competencia != periodo_vigente:
+        print(f"  ⚠️  --competencia {competencia} não corresponde ao ciclo "
+              f"vigente ({periodo_vigente}); usando {periodo_vigente}.")
+    periodo = periodo_vigente
 
     if not os.path.isdir(pasta):
         raise RuntimeError(f"Pasta não encontrada: {pasta}")
@@ -914,10 +930,13 @@ def _cli_semanal():
     )
     parser.add_argument("--auto", action="store_true",
                         help="Modo automático: não abre tkinter nem pede confirmação. "
-                             "Requer --pasta, --mapeamento e --competencia.")
+                             "Requer --pasta e --mapeamento.")
     parser.add_argument("--pasta", help="Pasta com os arquivos Excel/PDF por filial.")
     parser.add_argument("--mapeamento", help="Arquivo .txt/.csv de mapeamento SIGLA → e-mail.")
-    parser.add_argument("--competencia", help="Competência do ciclo de fechamento, formato AAAA-MM.")
+    parser.add_argument("--competencia",
+                        help="[opcional] Palpite de competência AAAA-MM. O modo --auto "
+                             "sempre usa o ciclo vigente calculado pelo relógio da máquina; "
+                             "se este valor divergir, é ignorado com um aviso.")
     parser.add_argument("--template", default="1", choices=["1", "2"],
                         help="Template de e-mail (padrão: 1).")
     parser.add_argument("--dry-run", action="store_true",
@@ -937,7 +956,6 @@ def _cli_semanal():
     faltando = [nome for nome, val in (
         ("--pasta", args.pasta),
         ("--mapeamento", args.mapeamento),
-        ("--competencia", args.competencia),
     ) if not val]
     if faltando:
         print(f"Erro: --auto requer {', '.join(faltando)}.", file=sys.stderr)
