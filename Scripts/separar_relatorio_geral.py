@@ -109,8 +109,10 @@ CODIGO_CDPA = "03016095"
 
 MAPA_CDPA = {
     "LOJA 83 ALT ADM":      "ALT",
+    "LOJA 83 ALT ENTREGA":  "ALT",
     "LOJA 86 MTB ADM":      "MTB",
     "LOJA 89 BL1 ADM":      "BL1",
+    "LOJA 89 BL1 ENTREGA":  "BL1",
     "LOJA 90 BL2 ADM":      "BL2",
     "LOJA 93 PRG ENTREGA":  "PRG",
     "LOJA 94 CAS ADM":      "CAS",
