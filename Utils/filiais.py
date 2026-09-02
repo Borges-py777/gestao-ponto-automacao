@@ -57,6 +57,18 @@ ALIAS_SIGLA: dict[str, str] = {
 }
 
 
+def resolver_sigla(sigla: str) -> str:
+    """Normaliza uma sigla para a forma canônica de MAPA_SIGLA_CODIGO,
+    aplicando ALIAS_SIGLA (ex.: 'ITB' → 'ITA', 'qra' → 'QRE'). Siglas
+    desconhecidas são apenas colocadas em maiúsculas e devolvidas como estão.
+
+    Use nos dois lados de qualquer comparação de sigla (a extraída do nome do
+    arquivo e as chaves do mapeamento SIGLA→e-mail) para que aliases de
+    digitação não impeçam o casamento do destinatário."""
+    sigla = (sigla or "").strip().upper()
+    return ALIAS_SIGLA.get(sigla, sigla)
+
+
 def codigo_por_sigla(sigla: str) -> str | None:
     """Resolve o código de filial a partir de uma sigla, aceitando aliases
     conhecidos (ex.: 'QRA' → código de 'QRE')."""

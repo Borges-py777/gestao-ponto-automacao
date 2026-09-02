@@ -55,7 +55,7 @@ from utils import (  # noqa: E402  type: ignore[import-untyped]
 # 🗺️  MAPEAMENTO SIGLA → CÓDIGO DE FILIAL
 # =============================================================================
 
-from filiais import MAPA_SIGLA_CODIGO, codigo_por_sigla  # type: ignore[import-untyped]
+from filiais import MAPA_SIGLA_CODIGO, codigo_por_sigla, resolver_sigla  # type: ignore[import-untyped]
 
 
 # =============================================================================
@@ -548,11 +548,14 @@ def executar_envio_semanal():
         return
     print(f"  ✅ {len(mapeamento)} mapeamento(s) carregados")
 
-    # Monta lista de envios — suporte a múltiplos destinatários
+    # Monta lista de envios — suporte a múltiplos destinatários.
+    # Normaliza as chaves do mapeamento por alias (ITB→ITA, QRA→QRE) para que
+    # divergência de digitação entre o nome do arquivo e o TXT não impeça o match.
+    mapeamento = {resolver_sigla(k): v for k, v in mapeamento.items()}
     envios, nao_encontrados = [], []
     for arquivo in arquivos:
-        sigla = extrair_sigla_do_arquivo(
-            arquivo, mapa_siglas=MAPA_SIGLA_CODIGO)
+        sigla = resolver_sigla(extrair_sigla_do_arquivo(
+            arquivo, mapa_siglas=MAPA_SIGLA_CODIGO))
         if sigla in mapeamento:
             emails = mapeamento[sigla]   # já é lista
             envios.append({
@@ -772,9 +775,13 @@ def executar_envio_semanal_auto(pasta: str, caminho_mapeamento: str,
     if not mapeamento:
         raise RuntimeError(f"Arquivo de mapeamento vazio ou inválido: {caminho_mapeamento}")
 
+    # Normaliza as chaves do mapeamento por alias (ITB→ITA, QRA→QRE) para que
+    # divergência de digitação entre o nome do arquivo e o TXT não impeça o match.
+    mapeamento = {resolver_sigla(k): v for k, v in mapeamento.items()}
     envios, nao_encontrados = [], []
     for arquivo in arquivos:
-        sigla = extrair_sigla_do_arquivo(arquivo, mapa_siglas=MAPA_SIGLA_CODIGO)
+        sigla = resolver_sigla(
+            extrair_sigla_do_arquivo(arquivo, mapa_siglas=MAPA_SIGLA_CODIGO))
         if sigla in mapeamento:
             emails = mapeamento[sigla]
             envios.append({

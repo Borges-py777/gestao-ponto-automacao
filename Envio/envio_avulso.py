@@ -34,7 +34,7 @@ from utils import (  # type: ignore[import-untyped]
     ler_mapeamento_emails, extrair_sigla_do_arquivo, listar_arquivos_pasta,
     executar_lote_envios,
 )
-from filiais import MAPA_SIGLA_CODIGO  # type: ignore[import-untyped]
+from filiais import MAPA_SIGLA_CODIGO, resolver_sigla  # type: ignore[import-untyped]
 
 
 # =============================================================================
@@ -92,11 +92,15 @@ def _selecionar_mapeamento() -> dict | None:
 def _montar_envios_por_filial(pasta: str, mapeamento: dict) -> tuple[list, list]:
     """Casa cada arquivo da pasta com o e-mail do mapeamento pela sigla."""
     arquivos = listar_arquivos_pasta(pasta)
+    # Normaliza as chaves do mapeamento por alias (ITB→ITA, QRA→QRE) para que
+    # divergência de digitação entre o nome do arquivo e o TXT não impeça o match.
+    mapeamento_norm = {resolver_sigla(k): v for k, v in mapeamento.items()}
     envios, nao_encontrados = [], []
     for arquivo in arquivos:
-        sigla = extrair_sigla_do_arquivo(arquivo, mapa_siglas=MAPA_SIGLA_CODIGO)
-        if sigla in mapeamento:
-            emails = mapeamento[sigla]
+        sigla = resolver_sigla(
+            extrair_sigla_do_arquivo(arquivo, mapa_siglas=MAPA_SIGLA_CODIGO))
+        if sigla in mapeamento_norm:
+            emails = mapeamento_norm[sigla]
             envios.append({
                 "arquivo": arquivo,
                 "sigla":   sigla,
@@ -113,7 +117,7 @@ def _montar_envios_para_todos(mapeamento: dict, arquivo: str = "") -> list:
     return [
         {
             "arquivo": arquivo,
-            "sigla":   sigla,
+            "sigla":   resolver_sigla(sigla),
             "email":   emails[0],
             "emails":  emails,
         }

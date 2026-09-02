@@ -65,7 +65,7 @@ from utils import (  # noqa: E402  type: ignore[import-untyped]
 # 🗺️  MAPEAMENTO SIGLA → CÓDIGO DE FILIAL
 # =============================================================================
 
-from filiais import MAPA_SIGLA_CODIGO, MAPA_CODIGO_SIGLA as _CODIGO_PARA_SIGLA, MAPA_DEPTO_SIGLA_CDPA, codigo_por_sigla  # type: ignore[import-untyped]
+from filiais import MAPA_SIGLA_CODIGO, MAPA_CODIGO_SIGLA as _CODIGO_PARA_SIGLA, MAPA_DEPTO_SIGLA_CDPA, codigo_por_sigla, resolver_sigla  # type: ignore[import-untyped]
 
 
 def _norm_cod(val) -> str:
@@ -642,10 +642,13 @@ def executar_envio_faltas_individual():
         return
     print(f"  ✅ {len(mapeamento)} mapeamento(s) carregados")
 
+    # Normaliza as chaves do mapeamento por alias (ITB→ITA, QRA→QRE) para que
+    # divergência de digitação entre o nome do arquivo e o TXT não impeça o match.
+    mapeamento = {resolver_sigla(k): v for k, v in mapeamento.items()}
     envios, nao_encontrados = [], []
     for arquivo in arquivos:
-        sigla = extrair_sigla_do_arquivo(
-            arquivo, mapa_siglas=MAPA_SIGLA_CODIGO)
+        sigla = resolver_sigla(extrair_sigla_do_arquivo(
+            arquivo, mapa_siglas=MAPA_SIGLA_CODIGO))
         if sigla in mapeamento:
             emails = mapeamento[sigla]
             envios.append({
@@ -1027,9 +1030,13 @@ def executar_envio_faltas_individual_auto(pasta: str, caminho_mapeamento: str,
     if not mapeamento:
         raise RuntimeError(f"Arquivo de mapeamento vazio ou inválido: {caminho_mapeamento}")
 
+    # Normaliza as chaves do mapeamento por alias (ITB→ITA, QRA→QRE) para que
+    # divergência de digitação entre o nome do arquivo e o TXT não impeça o match.
+    mapeamento = {resolver_sigla(k): v for k, v in mapeamento.items()}
     envios, nao_encontrados = [], []
     for arquivo in arquivos:
-        sigla = extrair_sigla_do_arquivo(arquivo, mapa_siglas=MAPA_SIGLA_CODIGO)
+        sigla = resolver_sigla(
+            extrair_sigla_do_arquivo(arquivo, mapa_siglas=MAPA_SIGLA_CODIGO))
         if sigla in mapeamento:
             emails = mapeamento[sigla]
             envios.append({
@@ -1302,7 +1309,8 @@ def reparar_banco_faltas():
 
         corrigidos = 0
         for arquivo in arquivos:
-            sigla = extrair_sigla_do_arquivo(arquivo, mapa_siglas=MAPA_SIGLA_CODIGO)
+            sigla = resolver_sigla(
+                extrair_sigla_do_arquivo(arquivo, mapa_siglas=MAPA_SIGLA_CODIGO))
             caminho = os.path.join(pasta, arquivo)
             resultado = contar_faltas_excel(caminho, sigla=sigla)
             if resultado:
