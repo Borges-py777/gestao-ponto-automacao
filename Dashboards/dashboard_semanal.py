@@ -434,6 +434,32 @@ def _chart(h: int = 320) -> dict:
     )
 
 
+def _trend_labels(values, fmt=None) -> list:
+    """
+    Rótulos fixos para gráficos de tendência (Scatter mode="lines+markers+text").
+
+    Evita sobreposição de texto quando há muitos períodos: com mais de 3
+    pontos, rotula só o primeiro, o último e o pico (maior valor) — os
+    demais seguem visíveis via hover (hovertemplate já cobre 100% dos
+    pontos, então nada se perde). Com 2-3 pontos não há risco de colisão,
+    então mantém o comportamento anterior de rotular todos.
+
+    `values`: sequência de valores (Series, lista, array).
+    `fmt`: função valor -> str para formatar cada rótulo (default: inteiro).
+    """
+    fmt = fmt or (lambda v: str(int(round(v))))
+    vals = list(values)
+    n = len(vals)
+    if n == 0:
+        return []
+    if n <= 3:
+        rotulados = set(range(n))
+    else:
+        idx_pico = max(range(n), key=lambda i: vals[i])
+        rotulados = {0, n - 1, idx_pico}
+    return [fmt(v) if i in rotulados else "" for i, v in enumerate(vals)]
+
+
 def _sec(eyebrow: str, title: str):
     st.markdown(
         f'<div class="eyebrow">{eyebrow}</div>'
@@ -1211,7 +1237,7 @@ with tab_div:
                 line=dict(color=C["blue"], width=2, shape="spline"),
                 marker=dict(size=8, color=C["blue"], line=dict(
                     color=C["bg_page"], width=2)),
-                text=df_sem["total"].astype(int), textposition="top center",
+                text=_trend_labels(df_sem["total"]), textposition="top center",
                 textfont=dict(color=C["txt2"], size=10),
                 hovertemplate="<b>Ciclo %{x}</b><br>Total: <b>%{y}</b><extra></extra>",
             ))
@@ -1449,7 +1475,7 @@ with tab_fal:
                         line=dict(color=C["red"], width=2, shape="spline"),
                         marker=dict(size=7, color=C["red"], line=dict(
                             color=C["bg_page"], width=2)),
-                        text=df_evol_f["total_faltas"].astype(int), textposition="top center",
+                        text=_trend_labels(df_evol_f["total_faltas"]), textposition="top center",
                         textfont=dict(color=C["txt2"], size=10),
                         hovertemplate="<b>%{x}</b><br>Faltas: <b>%{y}</b><extra></extra>",
                     ))
