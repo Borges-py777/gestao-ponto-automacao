@@ -394,6 +394,40 @@ def _load_historico_ind() -> pd.DataFrame:
 
 
 @st.cache_data
+def _load_bh_filiais() -> pd.DataFrame:
+    if not _DB_OK:
+        return pd.DataFrame()
+    try:
+        dados = DB.consultar_banco_horas_filiais()
+        if not dados:
+            return pd.DataFrame()
+        df = pd.DataFrame(dados)
+        for col in ("saldo_positivo_horas", "saldo_negativo_horas"):
+            df[col] = pd.to_numeric(df.get(col, 0), errors="coerce").fillna(0)
+        df["qtd_colaboradores"] = pd.to_numeric(
+            df.get("qtd_colaboradores", 0), errors="coerce").fillna(0).astype(int)
+        return df
+    except Exception:
+        return pd.DataFrame()
+
+
+@st.cache_data
+def _load_bh_top() -> pd.DataFrame:
+    if not _DB_OK:
+        return pd.DataFrame()
+    try:
+        dados = DB.consultar_banco_horas_top()
+        if not dados:
+            return pd.DataFrame()
+        df = pd.DataFrame(dados)
+        df["saldo_horas"] = pd.to_numeric(
+            df.get("saldo_horas", 0), errors="coerce").fillna(0)
+        return df
+    except Exception:
+        return pd.DataFrame()
+
+
+@st.cache_data
 def _load_hfp() -> pd.DataFrame:
     """Carrega historico_fechamentos_ponto do banco."""
     if not _DB_OK:
@@ -511,6 +545,22 @@ def _ranking_row(i: int, nome: str, valor: int, max_val: int):
     )
 
 
+def _ranking_row_horas(i: int, nome: str, valor: float, max_val: float, cor: str):
+    """Variante de _ranking_row para saldos de horas (float, com sinal, sufixo 'h')."""
+    pct = int(abs(valor) / max_val * 100) if max_val else 0
+    st.markdown(
+        f'<div style="display:flex;align-items:center;gap:14px;margin-bottom:9px;'
+        f'padding:8px 12px;background:{C["bg_card"]};border:1px solid {C["border"]};border-radius:6px;">'
+        f'<div style="font-family:\'IBM Plex Mono\',monospace;font-size:.78rem;color:{C["txt3"]};min-width:28px;">#{i+1:02d}</div>'
+        f'<div style="font-size:.85rem;font-weight:500;color:{C["txt"]};min-width:80px;">{nome}</div>'
+        f'<div style="flex:1;height:6px;background:{C["border"]};border-radius:3px;overflow:hidden;">'
+        f'<div style="height:100%;width:{max(4, pct)}%;background:{cor};opacity:.85;border-radius:3px;"></div></div>'
+        f'<div style="font-family:\'IBM Plex Mono\',monospace;font-size:.85rem;font-weight:600;color:{C["txt"]};'
+        f'min-width:64px;text-align:right;">{valor:+.1f}h</div></div>',
+        unsafe_allow_html=True,
+    )
+
+
 def _tipo_card(label: str, qtd: int, pct: int, cor: str):
     st.markdown(
         f'<div style="background:{C["bg_card"]};border:1px solid {C["border"]};'
@@ -609,6 +659,8 @@ df_div_full = _load_div()
 df_fal_full = _load_fal()
 df_fech_full = _load_fechamentos()
 df_hist_full = _load_historico_ind()
+df_bh_filiais_full = _load_bh_filiais()
+df_bh_top_full = _load_bh_top()
 df_hfp_full = _load_hfp()
 
 
@@ -1072,9 +1124,10 @@ if _alert_items:
 # ═══════════════════════════════════════════════════════════════════════════
 # TABS
 # ═══════════════════════════════════════════════════════════════════════════
-tab_div, tab_fal, tab_exec, tab_hist, tab_gov, tab_imp = st.tabs([
+tab_div, tab_fal, tab_bh, tab_exec, tab_hist, tab_gov, tab_imp = st.tabs([
     "📅  Divergências Semanais",
     "🔴  Faltas",
+    "🏦  Banco de Horas",
     "📈  Visão Executiva",
     "📊  Tendências",
     "📋  Auditoria",
@@ -1568,6 +1621,164 @@ with tab_fal:
                 index=False, encoding="utf-8-sig").encode("utf-8-sig")
             st.download_button("↓  Exportar CSV — Faltas", csv_f,
                                f"faltas_{datetime.now().strftime('%Y%m%d_%H%M')}.csv", "text/csv")
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+#  TAB — BANCO DE HORAS (fechamento trimestral)
+# ═══════════════════════════════════════════════════════════════════════════
+with tab_bh:
+    if df_bh_filiais_full.empty:
+        _empty("Nenhum fechamento de banco de horas importado ainda. Rode "
+               "'python Envio/envio_banco_horas.py' para importar o extrato de um ciclo.")
+    else:
+        _comps_bh = sorted(df_bh_filiais_full["competencia"].dropna().unique(), reverse=True)
+        comp_bh = st.selectbox(
+            "Competência (ciclo trimestral)", _comps_bh, index=0, key="bh_comp",
+        )
+
+        df_bh = df_bh_filiais_full[df_bh_filiais_full["competencia"] == comp_bh]
+        ciclo_bh = (df_bh["ciclo_fechamento"].iloc[0]
+                    if not df_bh.empty and df_bh["ciclo_fechamento"].notna().any() else comp_bh)
+
+        st.markdown(
+            f'<div style="display:flex;align-items:flex-end;justify-content:space-between;'
+            f'margin:20px 0 16px;padding-bottom:14px;border-bottom:1px solid {C["border"]};">'
+            f'<div><div class="eyebrow">Banco de Horas</div>'
+            f'<div style="font-size:1.05rem;font-weight:600;color:{C["txt"]};margin-top:3px;">Fechamento do Ciclo</div></div>'
+            f'<div style="background:{C["bg_card"]};border:1px solid {C["border2"]};border-radius:6px;'
+            f'padding:6px 12px;display:inline-flex;align-items:center;gap:10px;">'
+            f'<span style="font-size:.7rem;color:{C["txt3"]};">Ciclo</span>'
+            f'<span style="font-family:\'IBM Plex Mono\',monospace;font-size:.78rem;color:{C["txt"]};font-weight:500;">'
+            f'{ciclo_bh}</span></div></div>',
+            unsafe_allow_html=True,
+        )
+
+        tot_fil_bh = df_bh["sigla"].nunique()
+        tot_colab_bh = int(df_bh["qtd_colaboradores"].sum())
+        tot_pos_bh = float(df_bh["saldo_positivo_horas"].sum())
+        tot_neg_bh = float(df_bh["saldo_negativo_horas"].sum())
+        tot_liq_bh = tot_pos_bh - tot_neg_bh
+
+        k1, k2, k3, k4, k5 = st.columns(5)
+        with k1:
+            st.metric("Filiais", tot_fil_bh)
+        with k2:
+            st.metric("Colaboradores c/ Saldo", tot_colab_bh)
+        with k3:
+            st.metric("Total a Pagar", f"{tot_pos_bh:,.1f}h".replace(",", "."))
+        with k4:
+            st.metric("Total a Descontar", f"{tot_neg_bh:,.1f}h".replace(",", "."))
+        with k5:
+            st.metric("Saldo Líquido", f"{tot_liq_bh:+,.1f}h".replace(",", "."))
+
+        st.markdown("---")
+
+        # ── Ranking de filiais — maiores saldos positivos e negativos ────────
+        _sec("Ranking", "Maiores Saldos entre Filiais")
+        rk1, rk2 = st.columns(2)
+        with rk1:
+            st.markdown(
+                f'<div style="font-size:.78rem;color:{C["txt2"]};font-weight:600;margin-bottom:10px;">'
+                f'💰 A Pagar (saldo positivo)</div>', unsafe_allow_html=True,
+            )
+            df_rank_pos = df_bh[df_bh["saldo_positivo_horas"] > 0].sort_values(
+                "saldo_positivo_horas", ascending=False).head(10)
+            if not df_rank_pos.empty:
+                max_pos = float(df_rank_pos["saldo_positivo_horas"].max())
+                for i, row in enumerate(df_rank_pos.itertuples(index=False)):
+                    _ranking_row_horas(i, row.sigla, float(row.saldo_positivo_horas), max_pos, C["green"])
+            else:
+                st.info("Sem saldos positivos neste ciclo.")
+        with rk2:
+            st.markdown(
+                f'<div style="font-size:.78rem;color:{C["txt2"]};font-weight:600;margin-bottom:10px;">'
+                f'📉 A Descontar (saldo negativo)</div>', unsafe_allow_html=True,
+            )
+            df_rank_neg = df_bh[df_bh["saldo_negativo_horas"] > 0].sort_values(
+                "saldo_negativo_horas", ascending=False).head(10)
+            if not df_rank_neg.empty:
+                max_neg = float(df_rank_neg["saldo_negativo_horas"].max())
+                for i, row in enumerate(df_rank_neg.itertuples(index=False)):
+                    _ranking_row_horas(i, row.sigla, -float(row.saldo_negativo_horas), max_neg, C["red"])
+            else:
+                st.info("Sem saldos negativos neste ciclo.")
+
+        st.markdown("---")
+
+        # ── Top 10 colaboradores — extremos do ciclo ──────────────────────────
+        _sec("Extremos", "Top 10 Colaboradores")
+        df_top_bh = df_bh_top_full[df_bh_top_full["competencia"] == comp_bh] \
+            if not df_bh_top_full.empty else pd.DataFrame()
+
+        tk1, tk2 = st.columns(2)
+        with tk1:
+            st.markdown(
+                f'<div style="font-size:.78rem;color:{C["txt2"]};font-weight:600;margin-bottom:10px;">'
+                f'💰 Maior Saldo Positivo</div>', unsafe_allow_html=True,
+            )
+            df_top_pos = (df_top_bh[df_top_bh["tipo"] == "positivo"].sort_values("posicao")
+                          if not df_top_bh.empty else pd.DataFrame())
+            if not df_top_pos.empty:
+                max_top_pos = float(df_top_pos["saldo_horas"].max())
+                for i, row in enumerate(df_top_pos.itertuples(index=False)):
+                    _ranking_row_horas(i, f"{row.nome} ({row.sigla})",
+                                       float(row.saldo_horas), max_top_pos, C["green"])
+            else:
+                st.info("Sem dados de Top 10 positivo para este ciclo.")
+        with tk2:
+            st.markdown(
+                f'<div style="font-size:.78rem;color:{C["txt2"]};font-weight:600;margin-bottom:10px;">'
+                f'📉 Maior Saldo Negativo</div>', unsafe_allow_html=True,
+            )
+            df_top_neg = (df_top_bh[df_top_bh["tipo"] == "negativo"].sort_values("posicao")
+                          if not df_top_bh.empty else pd.DataFrame())
+            if not df_top_neg.empty:
+                max_top_neg = float(df_top_neg["saldo_horas"].abs().max())
+                for i, row in enumerate(df_top_neg.itertuples(index=False)):
+                    _ranking_row_horas(i, f"{row.nome} ({row.sigla})",
+                                       float(row.saldo_horas), max_top_neg, C["red"])
+            else:
+                st.info("Sem dados de Top 10 negativo para este ciclo.")
+
+        # ── Evolução entre ciclos ──────────────────────────────────────────
+        df_evol_bh = (
+            df_bh_filiais_full.groupby("competencia", as_index=False)
+            .agg(total_positivo=("saldo_positivo_horas", "sum"),
+                 total_negativo=("saldo_negativo_horas", "sum"))
+            .sort_values("competencia")
+        )
+        if len(df_evol_bh) >= 2:
+            st.markdown("---")
+            _sec("Tendência", "Evolução do Saldo entre Ciclos")
+
+            fig_bh = go.Figure()
+            fig_bh.add_trace(go.Scatter(
+                x=df_evol_bh["competencia"], y=df_evol_bh["total_positivo"],
+                mode="lines+markers+text", name="A Pagar",
+                line=dict(color=C["green"], width=2, shape="spline"),
+                marker=dict(size=8, color=C["green"], line=dict(color=C["bg_page"], width=2)),
+                text=_trend_labels(df_evol_bh["total_positivo"], fmt=lambda v: f"{v:.0f}h"),
+                textposition="top center", textfont=dict(color=C["txt2"], size=10),
+                hovertemplate="<b>%{x}</b><br>A pagar: <b>%{y:.1f}h</b><extra></extra>",
+            ))
+            fig_bh.add_trace(go.Scatter(
+                x=df_evol_bh["competencia"], y=df_evol_bh["total_negativo"],
+                mode="lines+markers+text", name="A Descontar",
+                line=dict(color=C["red"], width=2, shape="spline"),
+                marker=dict(size=8, color=C["red"], line=dict(color=C["bg_page"], width=2)),
+                text=_trend_labels(df_evol_bh["total_negativo"], fmt=lambda v: f"{v:.0f}h"),
+                textposition="bottom center", textfont=dict(color=C["txt2"], size=10),
+                hovertemplate="<b>%{x}</b><br>A descontar: <b>%{y:.1f}h</b><extra></extra>",
+            ))
+            lyt_bh = _chart(320)
+            lyt_bh.update(showlegend=True,
+                          legend=dict(orientation="h", y=1.1, font=dict(size=10, color=C["txt2"]),
+                                      bgcolor="rgba(0,0,0,0)"))
+            fig_bh.update_layout(**lyt_bh)
+            st.plotly_chart(fig_bh, config={"displayModeBar": False}, width="stretch")
+        elif not df_bh_filiais_full.empty:
+            st.markdown("---")
+            st.info("Mínimo 2 ciclos fechados para exibir a evolução.")
 
 
 # ═══════════════════════════════════════════════════════════════════════════

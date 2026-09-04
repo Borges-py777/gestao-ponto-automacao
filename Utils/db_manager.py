@@ -244,6 +244,57 @@ def _criar_tabelas_impl():
 
         CREATE INDEX IF NOT EXISTS idx_hfp_comp   ON historico_fechamentos_ponto(competencia);
         CREATE INDEX IF NOT EXISTS idx_hfp_status ON historico_fechamentos_ponto(status);
+
+        -- ── E-mails da financeira por filial (mapeamento SIGLA → destinatários) ──
+        -- Substitui o antigo emails_financeiras.txt. Uma linha por filial;
+        -- múltiplos destinatários no mesmo campo, separados por ';' (mesma
+        -- convenção do TXT). Lida por consultar_emails_filiais() /
+        -- utils.carregar_mapeamento_emails().
+        CREATE TABLE IF NOT EXISTS emails_filiais (
+            sigla         TEXT    PRIMARY KEY,       -- sigla canônica (resolver_sigla)
+            emails        TEXT    NOT NULL,          -- 'email1;email2'
+            ativo         INTEGER DEFAULT 1,         -- 0/1 — desativar sem apagar
+            observacao    TEXT,
+            atualizado_em TEXT    DEFAULT (to_char(now() AT TIME ZONE 'America/Sao_Paulo', 'YYYY-MM-DD HH24:MI'))
+        );
+
+        -- ── Banco de Horas — fechamento trimestral, agregado por filial ──────
+        -- Só considera colaboradores cujo último lançamento do extrato está
+        -- "Pendente" (ver envio_banco_horas.py) — quem já foi "Baixado" não
+        -- entra nos totais nem no ranking, pois já foi resolvido.
+        CREATE TABLE IF NOT EXISTS banco_horas_filiais (
+            id                   SERIAL  PRIMARY KEY,
+            competencia          TEXT    NOT NULL,      -- 'AAAA-MM' do mês final do ciclo trimestral
+            ciclo_fechamento     TEXT,                   -- '12/07/2026 a 11/10/2026'
+            sigla                TEXT    NOT NULL,
+            qtd_colaboradores    INTEGER DEFAULT 0,      -- só os com saldo pendente considerado
+            saldo_positivo_horas REAL    DEFAULT 0,      -- soma das horas a pagar (pendentes)
+            saldo_negativo_horas REAL    DEFAULT 0,      -- soma das horas a descontar (pendentes, valor positivo)
+            arquivo              TEXT,
+            gravado_em           TEXT    DEFAULT (to_char(now() AT TIME ZONE 'America/Sao_Paulo', 'YYYY-MM-DD HH24:MI')),
+            UNIQUE(competencia, sigla)
+        );
+
+        -- ── Banco de Horas — Top 10 extremos (positivo/negativo) do ciclo ────
+        -- Só os extremos ficam gravados — não os ~2.500 colaboradores do
+        -- extrato completo (decisão deliberada, ver plano de implementação).
+        CREATE TABLE IF NOT EXISTS banco_horas_top_colaboradores (
+            id               SERIAL  PRIMARY KEY,
+            competencia      TEXT    NOT NULL,
+            ciclo_fechamento TEXT,
+            tipo             TEXT    NOT NULL,      -- 'positivo' | 'negativo'
+            posicao          INTEGER NOT NULL,      -- 1..10
+            matricula        TEXT,
+            nome             TEXT,
+            sigla            TEXT,
+            saldo_horas      REAL,
+            gravado_em       TEXT    DEFAULT (to_char(now() AT TIME ZONE 'America/Sao_Paulo', 'YYYY-MM-DD HH24:MI')),
+            UNIQUE(competencia, tipo, posicao)
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_bh_fil_comp ON banco_horas_filiais(competencia);
+        CREATE INDEX IF NOT EXISTS idx_bh_fil_sigla ON banco_horas_filiais(sigla);
+        CREATE INDEX IF NOT EXISTS idx_bh_top_comp  ON banco_horas_top_colaboradores(competencia);
         """)
 
     # Migração: adiciona colunas de validação ao ciclo de divergências
@@ -1359,12 +1410,271 @@ def info_banco() -> dict:
     with _conn() as con:
         for tabela in ("envios_divergencias", "envios_faltas", "resumo_mensal",
                        "fechamentos", "historico_indicadores",
-                       "historico_fechamentos_ponto"):
+                       "historico_fechamentos_ponto", "emails_filiais"):
             row = con.execute(f"SELECT COUNT(*) AS n FROM {tabela}").fetchone()
             info["tabelas"][tabela] = row["n"]
 
     return info
 
+
+# =============================================================================
+# 📧 E-MAILS DA FINANCEIRA POR FILIAL  (tabela emails_filiais)
+# =============================================================================
+# Substitui o antigo arquivo emails_financeiras.txt. `consultar_emails_filiais`
+# devolve exatamente a mesma forma que utils.ler_mapeamento_emails
+# ({ "MTZ": ["a@x", "b@y"], ... }), para ser um substituto direto.
+
+def _emails_para_lista(emails) -> list[str]:
+    """Aceita string ('a@x;b@y' ou 'a@x, b@y') ou lista; devolve lista limpa."""
+    if isinstance(emails, (list, tuple)):
+        itens = [str(e).strip() for e in emails]
+    else:
+        itens = re.split(r"[;,]", str(emails or ""))
+    return [e.strip() for e in itens if e.strip()]
+
+
+def consultar_emails_filiais(apenas_ativos: bool = True,
+                             incluir_metadados: bool = False) -> dict:
+    """
+    Mapeamento SIGLA → [e-mails] gravado na tabela emails_filiais.
+
+    apenas_ativos=True     → ignora linhas com ativo=0.
+    incluir_metadados=True → cada valor vira
+        {"emails": [...], "ativo": bool, "observacao": str, "atualizado_em": str}
+        (para telas/relatórios de manutenção); caso contrário, só a lista.
+
+    As chaves já vêm normalizadas por resolver_sigla (o UPSERT grava a forma
+    canônica), então o resultado pode ser usado direto no casamento por sigla.
+    """
+    criar_tabelas()
+    sql = "SELECT sigla, emails, ativo, observacao, atualizado_em FROM emails_filiais"
+    if apenas_ativos:
+        sql += " WHERE ativo = 1"
+    sql += " ORDER BY sigla"
+
+    with _conn() as con:
+        rows = con.execute(sql).fetchall()
+
+    resultado: dict = {}
+    for r in rows:
+        lista = _emails_para_lista(r["emails"])
+        if incluir_metadados:
+            resultado[r["sigla"]] = {
+                "emails":        lista,
+                "ativo":         bool(r["ativo"]),
+                "observacao":    r["observacao"] or "",
+                "atualizado_em": r["atualizado_em"] or "",
+            }
+        else:
+            resultado[r["sigla"]] = lista
+    return resultado
+
+
+def upsert_email_filial(sigla: str, emails, ativo: bool = True,
+                        observacao: str | None = None) -> bool:
+    """
+    Insere/atualiza os e-mails de uma filial. `emails` aceita string
+    ('a@x;b@y') ou lista. A sigla é gravada na forma canônica (resolver_sigla).
+    `observacao=None` preserva a observação já gravada. Retorna False se a
+    sigla ou a lista de e-mails ficarem vazias.
+    """
+    from filiais import resolver_sigla  # lazy: sem dep no topo do módulo
+
+    sig = resolver_sigla(sigla)
+    lista = _emails_para_lista(emails)
+    if not sig or not lista:
+        return False
+
+    with _lock:
+        with _conn() as con:
+            con.execute("""
+                INSERT INTO emails_filiais (sigla, emails, ativo, observacao)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(sigla) DO UPDATE SET
+                    emails        = excluded.emails,
+                    ativo         = excluded.ativo,
+                    observacao    = COALESCE(excluded.observacao, emails_filiais.observacao),
+                    atualizado_em = to_char(now() AT TIME ZONE 'America/Sao_Paulo', 'YYYY-MM-DD HH24:MI')
+            """, (sig, ";".join(lista), 1 if ativo else 0, observacao))
+    return True
+
+
+def definir_ativo_email_filial(sigla: str, ativo: bool) -> bool:
+    """Ativa/desativa uma filial sem apagar o registro. Retorna True se achou."""
+    from filiais import resolver_sigla
+    sig = resolver_sigla(sigla)
+    with _lock:
+        with _conn() as con:
+            cur = con.execute(
+                "UPDATE emails_filiais SET ativo = ?, "
+                "atualizado_em = to_char(now() AT TIME ZONE 'America/Sao_Paulo', 'YYYY-MM-DD HH24:MI') "
+                "WHERE sigla = ?",
+                (1 if ativo else 0, sig)
+            )
+            return cur.rowcount > 0
+
+
+def remover_email_filial(sigla: str) -> bool:
+    """Remove definitivamente o registro de uma filial. Retorna True se achou."""
+    from filiais import resolver_sigla
+    sig = resolver_sigla(sigla)
+    with _lock:
+        with _conn() as con:
+            cur = con.execute("DELETE FROM emails_filiais WHERE sigla = ?", (sig,))
+            return cur.rowcount > 0
+
+
+# =============================================================================
+# 🏦 BANCO DE HORAS — FECHAMENTO TRIMESTRAL
+# =============================================================================
+# Ciclos fixos (dia 12 → dia 11, span de 3 meses): 12/01–11/04, 12/04–11/07,
+# 12/07–11/10, 12/10–11/01. A competência ('AAAA-MM') é sempre o mês final
+# do ciclo — igual à convenção de calcular_ciclo_fechamento(), mas só é
+# válida se o mês final for um dos 4 meses de fechamento (1, 4, 7, 10).
+MESES_FECHAMENTO_TRIMESTRAL = (1, 4, 7, 10)
+
+
+def _periodo_ciclo_trimestral(competencia: str) -> tuple[str, str]:
+    """Retorna (data_inicio, data_fim) do ciclo trimestral de banco de horas.
+    O período vai do dia 12, 3 meses antes, ao dia 11 do mês da competência.
+    Ex.: '2026-07' → ('2026-04-12', '2026-07-11')
+    """
+    try:
+        ano, mes = int(competencia[:4]), int(competencia[5:7])
+        mes_ini, ano_ini = mes - 3, ano
+        if mes_ini <= 0:
+            mes_ini += 12
+            ano_ini -= 1
+        return f"{ano_ini:04d}-{mes_ini:02d}-12", f"{ano:04d}-{mes:02d}-11"
+    except Exception:
+        return "", ""
+
+
+def calcular_ciclo_trimestral(competencia: str) -> dict:
+    """
+    Calcula o ciclo trimestral de banco de horas (dia 12, 3 meses antes →
+    dia 11 do mês da competência) a partir de uma competência 'AAAA-MM'.
+    Só aceita competências cujo mês seja um dos 4 meses de fechamento
+    (MESES_FECHAMENTO_TRIMESTRAL) — qualquer outro mês retorna campos vazios,
+    igual ao formato de calcular_ciclo_fechamento() para competência inválida.
+
+    Retorna {'competencia', 'data_inicio', 'data_fim', 'ciclo_fechamento'}.
+    """
+    if not _COMPETENCIA_RE.match(competencia or "") or int(competencia[5:7]) not in MESES_FECHAMENTO_TRIMESTRAL:
+        return {"competencia": competencia, "data_inicio": "", "data_fim": "", "ciclo_fechamento": ""}
+
+    data_inicio, data_fim = _periodo_ciclo_trimestral(competencia)
+    return {
+        "competencia":      competencia,
+        "data_inicio":      data_inicio,
+        "data_fim":         data_fim,
+        "ciclo_fechamento": _formatar_ciclo_fechamento(data_inicio, data_fim),
+    }
+
+
+def salvar_banco_horas(competencia: str, filiais: list[dict],
+                        top_positivo: list[dict], top_negativo: list[dict],
+                        arquivo: str = "") -> dict:
+    """
+    Salva o fechamento trimestral do banco de horas — sobrescreve por
+    completo os dados da competência informada (mesma regra de negócio de
+    salvar_divergencias: DELETE do ciclo + INSERT dos novos dados, numa
+    única transação).
+
+    `filiais`: [{'sigla', 'qtd_colaboradores', 'saldo_positivo_horas',
+                 'saldo_negativo_horas'}, ...] — já agregado por filial,
+    considerando só colaboradores com saldo pendente (ver envio_banco_horas.py).
+
+    `top_positivo` / `top_negativo`: até 10 dicts cada, já ordenados do maior
+    saldo para o menor: [{'matricula', 'nome', 'sigla', 'saldo_horas'}, ...].
+    A posição (1..10) é derivada do índice na lista.
+
+    Retorna {'filiais': N, 'top_colaboradores': M}.
+    """
+    criar_tabelas()
+    fazer_backup()   # 1x por dia, silencioso
+    ciclo = calcular_ciclo_trimestral(competencia).get("ciclo_fechamento") or None
+
+    with _lock:
+        with _conn() as con:
+            con.execute("BEGIN")
+            con.execute("DELETE FROM banco_horas_filiais WHERE competencia = ?", (competencia,))
+            con.execute("DELETE FROM banco_horas_top_colaboradores WHERE competencia = ?", (competencia,))
+
+            for f in filiais:
+                con.execute("""
+                    INSERT INTO banco_horas_filiais
+                        (competencia, ciclo_fechamento, sigla, qtd_colaboradores,
+                         saldo_positivo_horas, saldo_negativo_horas, arquivo)
+                    VALUES (?,?,?,?,?,?,?)
+                """, (
+                    competencia, ciclo, f["sigla"],
+                    int(f.get("qtd_colaboradores") or 0),
+                    float(f.get("saldo_positivo_horas") or 0),
+                    float(f.get("saldo_negativo_horas") or 0),
+                    arquivo,
+                ))
+
+            for tipo, lista in (("positivo", top_positivo or []), ("negativo", top_negativo or [])):
+                for i, c in enumerate(lista[:10], start=1):
+                    con.execute("""
+                        INSERT INTO banco_horas_top_colaboradores
+                            (competencia, ciclo_fechamento, tipo, posicao,
+                             matricula, nome, sigla, saldo_horas)
+                        VALUES (?,?,?,?,?,?,?,?)
+                    """, (
+                        competencia, ciclo, tipo, i,
+                        c.get("matricula", ""), c.get("nome", ""),
+                        c.get("sigla", ""), float(c.get("saldo_horas") or 0),
+                    ))
+
+    return {
+        "filiais": len(filiais),
+        "top_colaboradores": len((top_positivo or [])[:10]) + len((top_negativo or [])[:10]),
+    }
+
+
+def consultar_banco_horas_filiais(competencia: str | None = None) -> list[dict]:
+    """Retorna os totais por filial do banco de horas, do mais recente ao mais antigo."""
+    criar_tabelas()
+    where, params = [], []
+    if competencia:
+        where.append("competencia = ?"); params.append(competencia)
+    sql = "SELECT * FROM banco_horas_filiais"
+    if where:
+        sql += " WHERE " + " AND ".join(where)
+    sql += " ORDER BY competencia DESC, sigla ASC"
+    with _conn() as con:
+        rows = con.execute(sql, params).fetchall()
+    return [dict(r) for r in rows]
+
+
+def consultar_banco_horas_top(competencia: str | None = None,
+                               tipo: str | None = None) -> list[dict]:
+    """Retorna os Top 10 colaboradores (positivo/negativo) do banco de horas."""
+    criar_tabelas()
+    where, params = [], []
+    if competencia:
+        where.append("competencia = ?"); params.append(competencia)
+    if tipo:
+        where.append("tipo = ?"); params.append(tipo)
+    sql = "SELECT * FROM banco_horas_top_colaboradores"
+    if where:
+        sql += " WHERE " + " AND ".join(where)
+    sql += " ORDER BY competencia DESC, tipo ASC, posicao ASC"
+    with _conn() as con:
+        rows = con.execute(sql, params).fetchall()
+    return [dict(r) for r in rows]
+
+
+def meses_disponiveis_banco_horas() -> list[str]:
+    """Retorna as competências ('AAAA-MM') com banco de horas já importado, mais recente primeiro."""
+    criar_tabelas()
+    with _conn() as con:
+        rows = con.execute(
+            "SELECT DISTINCT competencia FROM banco_horas_filiais ORDER BY competencia DESC"
+        ).fetchall()
+    return [r["competencia"] for r in rows]
 
 
 # =============================================================================
@@ -1513,6 +1823,18 @@ class _DB:
     salvar_historico_fechamento      = staticmethod(salvar_historico_fechamento)
     consultar_historico_fechamentos  = staticmethod(consultar_historico_fechamentos)
     recalcular_todos_fechamentos     = staticmethod(recalcular_todos_fechamentos)
+    # E-mails da financeira por filial (tabela emails_filiais)
+    consultar_emails_filiais    = staticmethod(consultar_emails_filiais)
+    upsert_email_filial         = staticmethod(upsert_email_filial)
+    definir_ativo_email_filial  = staticmethod(definir_ativo_email_filial)
+    remover_email_filial        = staticmethod(remover_email_filial)
+    # Banco de Horas — fechamento trimestral
+    calcular_ciclo_trimestral      = staticmethod(calcular_ciclo_trimestral)
+    salvar_banco_horas             = staticmethod(salvar_banco_horas)
+    consultar_banco_horas_filiais  = staticmethod(consultar_banco_horas_filiais)
+    consultar_banco_horas_top      = staticmethod(consultar_banco_horas_top)
+    meses_disponiveis_banco_horas  = staticmethod(meses_disponiveis_banco_horas)
+    MESES_FECHAMENTO_TRIMESTRAL    = MESES_FECHAMENTO_TRIMESTRAL
     # Utilitários
     migrar_json              = staticmethod(migrar_json)
     info_banco               = staticmethod(info_banco)

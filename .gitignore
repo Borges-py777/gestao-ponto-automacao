@@ -37,6 +37,10 @@ Data/*.csv
 Data/*.json
 !Data/sample/
 !Data/.gitkeep
+# Exceção dentro da exceção: exemplos reais soltos em Data/sample/ (nomes e
+# matrículas reais de colaboradores, não fictícios) — nunca versionar.
+Data/sample/relatorio banco de horas.xlsx
+Data/sample/~$relatorio banco de horas.xlsx
 
 # -----------------------------------------------------------------------------
 # 🟠 ARQUIVOS GERADOS EM TEMPO DE EXECUÇÃO

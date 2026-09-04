@@ -22,6 +22,7 @@ sys.path.insert(0, os.path.join(_ROOT_DIR, "Envio"))
 from envio_faltas import menu_faltas  # noqa: E402  type: ignore[import-untyped]
 from envio_semanal import executar_envio_semanal, reler_divergencias_historico  # noqa: E402
 from envio_avulso import executar_envio_avulso  # noqa: E402  type: ignore[import-untyped]
+from envio_banco_horas import menu_banco_horas  # noqa: E402  type: ignore[import-untyped]
 from utils import (  # noqa: E402  type: ignore[import-untyped]
     resumo_geral,
     abrir_dashboard,
@@ -67,9 +68,9 @@ def _exibir_menu():
         ("e", "Enviar e-mail avulso para todas as filiais"),
     ])
 
-    _secao("TRIMESTRAL — Fechamento de Banco de Horas  (em breve)", [
-        ("3", "—"),
-        ("4", "—"),
+    _secao("TRIMESTRAL — Fechamento de Banco de Horas", [
+        ("3", "Importar extrato do ciclo"),
+        ("4", "—  (envio por e-mail — em breve)"),
     ])
 
     _secao("GERAL", [
@@ -99,8 +100,11 @@ def menu_principal():
         elif opcao == "e":
             executar_envio_avulso()
 
-        elif opcao in ("3", "4"):
-            print("\n  ⚠️  Módulo trimestral ainda não disponível.")
+        elif opcao == "3":
+            menu_banco_horas()
+
+        elif opcao == "4":
+            print("\n  ⚠️  Envio por e-mail do banco de horas ainda não disponível.")
 
         elif opcao == "5":
             resumo_geral()
