@@ -42,8 +42,8 @@ from tempo_br import agora_br  # noqa: E402  type: ignore[import-untyped]
 from utils import (  # noqa: E402  type: ignore[import-untyped]
     REMETENTE, NOME_EMPRESA, SCRIPT_DIR, HISTORICO_PATH, MAX_TENTATIVAS, RESPONSAVEL,
     registrar_log, logo_para_base64, CAMINHO_LOGO,
-    selecionar_pasta, selecionar_arquivo,
-    ler_mapeamento_emails, extrair_sigla_do_arquivo, listar_arquivos_pasta,
+    selecionar_pasta,
+    carregar_mapeamento_emails, extrair_sigla_do_arquivo, listar_arquivos_pasta,
     salvar_historico, carregar_historico,
     alertas_pendentes,
     executar_lote_envios, abrir_relatorio,
@@ -533,25 +533,16 @@ def executar_envio_semanal():
         [a for a in arquivos if a.lower().endswith((".xlsx", ".xls", ".xltx"))])
     print(f"  ✅ {qtd_pdf} PDF(s) + {qtd_excel} Excel(s) encontrados")
 
-    print("\n  📄 Selecione o arquivo de mapeamento (TXT ou CSV):")
-    caminho_txt = selecionar_arquivo(
-        "Mapeamento SIGLA → E-mail",
-        [("TXT/CSV", "*.txt *.csv"), ("Todos", "*.*")]
-    )
-    if not caminho_txt:
-        print("  ❌ Cancelado.")
+    try:
+        # Mapeamento SIGLA → e-mail vem da tabela emails_filiais (banco).
+        # Chaves já normalizadas por alias (ITB→ITA, QRA→QRE) pelo helper.
+        mapeamento = carregar_mapeamento_emails()
+    except RuntimeError as e:
+        print(f"  ❌ {e}")
         return
-
-    mapeamento = ler_mapeamento_emails(caminho_txt)
-    if not mapeamento:
-        print("  ❌ Arquivo de mapeamento vazio ou inválido.")
-        return
-    print(f"  ✅ {len(mapeamento)} mapeamento(s) carregados")
+    print(f"  ✅ {len(mapeamento)} filial(is) com e-mail carregada(s) do banco")
 
     # Monta lista de envios — suporte a múltiplos destinatários.
-    # Normaliza as chaves do mapeamento por alias (ITB→ITA, QRA→QRE) para que
-    # divergência de digitação entre o nome do arquivo e o TXT não impeça o match.
-    mapeamento = {resolver_sigla(k): v for k, v in mapeamento.items()}
     envios, nao_encontrados = [], []
     for arquivo in arquivos:
         sigla = resolver_sigla(extrair_sigla_do_arquivo(
@@ -720,8 +711,8 @@ def executar_envio_semanal():
 # 🤖 MODO AUTOMÁTICO — chamada não-interativa (n8n / Task Scheduler)
 # =============================================================================
 
-def executar_envio_semanal_auto(pasta: str, caminho_mapeamento: str,
-                                competencia: str, template: str = "1",
+def executar_envio_semanal_auto(pasta: str, caminho_mapeamento: str = "",
+                                competencia: str = "", template: str = "1",
                                 dry_run: bool = False) -> dict:
     """
     Versão não-interativa de executar_envio_semanal(): recebe pasta e
@@ -762,8 +753,6 @@ def executar_envio_semanal_auto(pasta: str, caminho_mapeamento: str,
 
     if not os.path.isdir(pasta):
         raise RuntimeError(f"Pasta não encontrada: {pasta}")
-    if not os.path.isfile(caminho_mapeamento):
-        raise RuntimeError(f"Arquivo de mapeamento não encontrado: {caminho_mapeamento}")
 
     ciclo_atual = DB.calcular_ciclo_fechamento(periodo).get("ciclo_fechamento") or "—"
 
@@ -771,13 +760,9 @@ def executar_envio_semanal_auto(pasta: str, caminho_mapeamento: str,
     if not arquivos:
         raise RuntimeError(f"Nenhum arquivo encontrado na pasta: {pasta}")
 
-    mapeamento = ler_mapeamento_emails(caminho_mapeamento)
-    if not mapeamento:
-        raise RuntimeError(f"Arquivo de mapeamento vazio ou inválido: {caminho_mapeamento}")
-
-    # Normaliza as chaves do mapeamento por alias (ITB→ITA, QRA→QRE) para que
-    # divergência de digitação entre o nome do arquivo e o TXT não impeça o match.
-    mapeamento = {resolver_sigla(k): v for k, v in mapeamento.items()}
+    # caminho_mapeamento vazio/None → tabela emails_filiais (banco); um caminho
+    # de arquivo → lê o .txt/.csv (compatibilidade). Chaves já normalizadas.
+    mapeamento = carregar_mapeamento_emails(caminho_mapeamento or None)
     envios, nao_encontrados = [], []
     for arquivo in arquivos:
         sigla = resolver_sigla(
@@ -937,9 +922,11 @@ def _cli_semanal():
     )
     parser.add_argument("--auto", action="store_true",
                         help="Modo automático: não abre tkinter nem pede confirmação. "
-                             "Requer --pasta e --mapeamento.")
+                             "Requer --pasta.")
     parser.add_argument("--pasta", help="Pasta com os arquivos Excel/PDF por filial.")
-    parser.add_argument("--mapeamento", help="Arquivo .txt/.csv de mapeamento SIGLA → e-mail.")
+    parser.add_argument("--mapeamento",
+                        help="[opcional] Arquivo .txt/.csv SIGLA → e-mail. Se omitido, "
+                             "usa a tabela emails_filiais do banco.")
     parser.add_argument("--competencia",
                         help="[opcional] Palpite de competência AAAA-MM. O modo --auto "
                              "sempre usa o ciclo vigente calculado pelo relógio da máquina; "
@@ -960,12 +947,8 @@ def _cli_semanal():
             print("\n\n  ✅ Cancelado pelo usuário.\n")
         return
 
-    faltando = [nome for nome, val in (
-        ("--pasta", args.pasta),
-        ("--mapeamento", args.mapeamento),
-    ) if not val]
-    if faltando:
-        print(f"Erro: --auto requer {', '.join(faltando)}.", file=sys.stderr)
+    if not args.pasta:
+        print("Erro: --auto requer --pasta.", file=sys.stderr)
         sys.exit(1)
 
     try:

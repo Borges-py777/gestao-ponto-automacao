@@ -53,7 +53,7 @@ from utils import (  # noqa: E402  type: ignore[import-untyped]
     REMETENTE, NOME_EMPRESA, SCRIPT_DIR, HISTORICO_PATH, MAX_TENTATIVAS, RESPONSAVEL,
     registrar_log, logo_para_base64, CAMINHO_LOGO,
     selecionar_pasta, selecionar_arquivo,
-    ler_mapeamento_emails, extrair_sigla_do_arquivo, listar_arquivos_pasta,
+    carregar_mapeamento_emails, extrair_sigla_do_arquivo, listar_arquivos_pasta,
     salvar_historico, carregar_historico,
     alertas_pendentes, periodo_mensal_atual,
     executar_lote_envios, abrir_relatorio,
@@ -627,24 +627,14 @@ def executar_envio_faltas_individual():
         return
     print(f"  ✅ {len(arquivos)} arquivo(s) encontrado(s)")
 
-    print("\n  📄 Selecione o arquivo de mapeamento (TXT ou CSV):")
-    caminho_txt = selecionar_arquivo(
-        "Mapeamento SIGLA → E-mail",
-        [("TXT/CSV", "*.txt *.csv"), ("Todos", "*.*")]
-    )
-    if not caminho_txt:
-        print("  ❌ Cancelado.")
+    try:
+        # Mapeamento SIGLA → e-mail vem da tabela emails_filiais (banco).
+        mapeamento = carregar_mapeamento_emails()
+    except RuntimeError as e:
+        print(f"  ❌ {e}")
         return
+    print(f"  ✅ {len(mapeamento)} filial(is) com e-mail carregada(s) do banco")
 
-    mapeamento = ler_mapeamento_emails(caminho_txt)
-    if not mapeamento:
-        print("  ❌ Arquivo de mapeamento vazio ou inválido.")
-        return
-    print(f"  ✅ {len(mapeamento)} mapeamento(s) carregados")
-
-    # Normaliza as chaves do mapeamento por alias (ITB→ITA, QRA→QRE) para que
-    # divergência de digitação entre o nome do arquivo e o TXT não impeça o match.
-    mapeamento = {resolver_sigla(k): v for k, v in mapeamento.items()}
     envios, nao_encontrados = [], []
     for arquivo in arquivos:
         sigla = resolver_sigla(extrair_sigla_do_arquivo(
@@ -775,20 +765,13 @@ def executar_envio_faltas_geral():
         return
     print(f"  ✅ {len(dados_geral)} filial(is) encontrada(s) no arquivo")
 
-    print("\n  📄 Selecione o arquivo de mapeamento (TXT ou CSV):")
-    caminho_txt = selecionar_arquivo(
-        "Mapeamento SIGLA → E-mail",
-        [("TXT/CSV", "*.txt *.csv"), ("Todos", "*.*")]
-    )
-    if not caminho_txt:
-        print("  ❌ Cancelado.")
+    try:
+        # Mapeamento SIGLA → e-mail vem da tabela emails_filiais (banco).
+        mapeamento = carregar_mapeamento_emails()
+    except RuntimeError as e:
+        print(f"  ❌ {e}")
         return
-
-    mapeamento = ler_mapeamento_emails(caminho_txt)
-    if not mapeamento:
-        print("  ❌ Arquivo de mapeamento vazio ou inválido.")
-        return
-    print(f"  ✅ {len(mapeamento)} mapeamento(s) carregados")
+    print(f"  ✅ {len(mapeamento)} filial(is) com e-mail carregada(s) do banco")
 
     # Monta envios cruzando dados_geral × mapeamento
     envios, nao_encontrados = [], []
@@ -1003,8 +986,8 @@ def _confirmar_e_enviar(envios, nao_encontrados, pasta, periodo,
 # 🤖 MODO AUTOMÁTICO — chamadas não-interativas (n8n / Task Scheduler)
 # =============================================================================
 
-def executar_envio_faltas_individual_auto(pasta: str, caminho_mapeamento: str,
-                                          competencia: str, template: str = "1",
+def executar_envio_faltas_individual_auto(pasta: str, caminho_mapeamento: str = "",
+                                          competencia: str = "", template: str = "1",
                                           dry_run: bool = False) -> dict:
     """
     Versão não-interativa de executar_envio_faltas_individual(): recebe pasta
@@ -1019,20 +1002,14 @@ def executar_envio_faltas_individual_auto(pasta: str, caminho_mapeamento: str,
 
     if not os.path.isdir(pasta):
         raise RuntimeError(f"Pasta não encontrada: {pasta}")
-    if not os.path.isfile(caminho_mapeamento):
-        raise RuntimeError(f"Arquivo de mapeamento não encontrado: {caminho_mapeamento}")
 
     arquivos = listar_arquivos_pasta(pasta)
     if not arquivos:
         raise RuntimeError(f"Nenhum arquivo encontrado na pasta: {pasta}")
 
-    mapeamento = ler_mapeamento_emails(caminho_mapeamento)
-    if not mapeamento:
-        raise RuntimeError(f"Arquivo de mapeamento vazio ou inválido: {caminho_mapeamento}")
-
-    # Normaliza as chaves do mapeamento por alias (ITB→ITA, QRA→QRE) para que
-    # divergência de digitação entre o nome do arquivo e o TXT não impeça o match.
-    mapeamento = {resolver_sigla(k): v for k, v in mapeamento.items()}
+    # caminho_mapeamento vazio/None → tabela emails_filiais (banco); um caminho
+    # de arquivo → lê o .txt/.csv (compatibilidade). Chaves já normalizadas.
+    mapeamento = carregar_mapeamento_emails(caminho_mapeamento or None)
     envios, nao_encontrados = [], []
     for arquivo in arquivos:
         sigla = resolver_sigla(
@@ -1098,8 +1075,8 @@ def executar_envio_faltas_individual_auto(pasta: str, caminho_mapeamento: str,
     )
 
 
-def executar_envio_faltas_geral_auto(caminho_geral: str, caminho_mapeamento: str,
-                                     competencia: str, template: str = "1",
+def executar_envio_faltas_geral_auto(caminho_geral: str, caminho_mapeamento: str = "",
+                                     competencia: str = "", template: str = "1",
                                      dry_run: bool = False) -> dict:
     """
     Versão não-interativa de executar_envio_faltas_geral(): recebe o arquivo
@@ -1114,16 +1091,14 @@ def executar_envio_faltas_geral_auto(caminho_geral: str, caminho_mapeamento: str
 
     if not os.path.isfile(caminho_geral):
         raise RuntimeError(f"Arquivo GERAL não encontrado: {caminho_geral}")
-    if not os.path.isfile(caminho_mapeamento):
-        raise RuntimeError(f"Arquivo de mapeamento não encontrado: {caminho_mapeamento}")
 
     dados_geral = contar_faltas_geral(caminho_geral)
     if not dados_geral:
         raise RuntimeError(f"Não foi possível ler dados do arquivo GERAL: {caminho_geral}")
 
-    mapeamento = ler_mapeamento_emails(caminho_mapeamento)
-    if not mapeamento:
-        raise RuntimeError(f"Arquivo de mapeamento vazio ou inválido: {caminho_mapeamento}")
+    # caminho_mapeamento vazio/None → tabela emails_filiais (banco); um caminho
+    # de arquivo → lê o .txt/.csv (compatibilidade). Chaves já normalizadas.
+    mapeamento = carregar_mapeamento_emails(caminho_mapeamento or None)
 
     envios, nao_encontrados = [], []
     pasta = os.path.dirname(caminho_geral)
@@ -1171,7 +1146,9 @@ def _cli_faltas():
                              "ou 'geral' (1 Excel com todas as filiais).")
     parser.add_argument("--pasta", help="[modo individual] Pasta com os arquivos de falta por filial.")
     parser.add_argument("--arquivo", help="[modo geral] Arquivo GERAL de faltas (todas as filiais).")
-    parser.add_argument("--mapeamento", help="Arquivo .txt/.csv de mapeamento SIGLA → e-mail.")
+    parser.add_argument("--mapeamento",
+                        help="[opcional] Arquivo .txt/.csv SIGLA → e-mail. Se omitido, "
+                             "usa a tabela emails_filiais do banco.")
     parser.add_argument("--competencia", help="Competência/período de referência, formato AAAA-MM.")
     parser.add_argument("--template", default="1", choices=["1", "2"],
                         help="Template de e-mail (padrão: 1).")
@@ -1192,8 +1169,8 @@ def _cli_faltas():
     if args.modo not in ("individual", "geral"):
         print("Erro: --auto requer --modo individual|geral.", file=sys.stderr)
         sys.exit(1)
-    if not args.mapeamento or not args.competencia:
-        print("Erro: --auto requer --mapeamento e --competencia.", file=sys.stderr)
+    if not args.competencia:
+        print("Erro: --auto requer --competencia.", file=sys.stderr)
         sys.exit(1)
 
     try:

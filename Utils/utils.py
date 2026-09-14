@@ -213,6 +213,43 @@ def ler_mapeamento_emails(caminho_txt: str) -> dict:
     return mapeamento
 
 
+def carregar_mapeamento_emails(origem: str | None = None) -> dict:
+    """
+    Carrega o mapeamento SIGLA → [e-mails] no formato
+    { "MTZ": ["a@x", "b@y"], ... }, com as chaves já normalizadas por
+    resolver_sigla (alias ITB→ITA, QRA→QRE).
+
+    origem:
+      • None / "" / "db" / "banco" / "postgres"
+            → lê da tabela emails_filiais (Postgres), via DB.consultar_emails_filiais().
+      • caminho de um arquivo .txt/.csv existente
+            → lê o arquivo (ler_mapeamento_emails) — compatibilidade com o
+              antigo emails_financeiras.txt e com o argumento --mapeamento.
+
+    Levanta RuntimeError (mensagem pronta para exibir) se a origem for um
+    caminho inexistente ou se o mapeamento vier vazio.
+    """
+    from filiais import resolver_sigla  # local: evita ciclo de import no topo
+
+    org = (origem or "").strip()
+    usar_arquivo = bool(org) and org.lower() not in ("db", "banco", "postgres")
+
+    if usar_arquivo:
+        if not os.path.isfile(org):
+            raise RuntimeError(f"Arquivo de mapeamento não encontrado: {org}")
+        bruto = ler_mapeamento_emails(org)
+        fonte = org
+    else:
+        from db_manager import DB  # type: ignore[import-untyped]
+        bruto = DB.consultar_emails_filiais()
+        fonte = "tabela emails_filiais (banco)"
+
+    mapa = {resolver_sigla(k): v for k, v in bruto.items()}
+    if not mapa:
+        raise RuntimeError(f"Mapeamento SIGLA → e-mail vazio ou inválido — {fonte}.")
+    return mapa
+
+
 def extrair_sigla_do_arquivo(nome_arquivo: str, interativo: bool = False,
                              mapa_siglas: dict | None = None) -> str:
     """

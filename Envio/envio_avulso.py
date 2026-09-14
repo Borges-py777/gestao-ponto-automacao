@@ -31,7 +31,7 @@ sys.path.insert(0, os.path.join(_ROOT_DIR, "Utils"))
 from utils import (  # type: ignore[import-untyped]
     NOME_EMPRESA,
     selecionar_pasta, selecionar_arquivo,
-    ler_mapeamento_emails, extrair_sigla_do_arquivo, listar_arquivos_pasta,
+    carregar_mapeamento_emails, extrair_sigla_do_arquivo, listar_arquivos_pasta,
     executar_lote_envios,
 )
 from filiais import MAPA_SIGLA_CODIGO, resolver_sigla  # type: ignore[import-untyped]
@@ -70,22 +70,14 @@ def _editor_email_avulso() -> tuple:
 # 🚀 ENVIO AVULSO — ARQUIVO POR FILIAL / ANEXO ÚNICO / SOMENTE TEXTO
 # =============================================================================
 
-def _selecionar_mapeamento() -> dict | None:
-    """Seleciona e carrega o arquivo de mapeamento SIGLA → e-mail."""
-    print("\n  📄 Selecione o arquivo de mapeamento (TXT ou CSV):")
-    caminho_txt = selecionar_arquivo(
-        "Mapeamento SIGLA → E-mail",
-        [("TXT/CSV", "*.txt *.csv"), ("Todos", "*.*")]
-    )
-    if not caminho_txt:
-        print("  ❌ Cancelado.")
+def _carregar_mapeamento() -> dict | None:
+    """Carrega o mapeamento SIGLA → e-mail da tabela emails_filiais (banco)."""
+    try:
+        mapeamento = carregar_mapeamento_emails()
+    except RuntimeError as e:
+        print(f"  ❌ {e}")
         return None
-
-    mapeamento = ler_mapeamento_emails(caminho_txt)
-    if not mapeamento:
-        print("  ❌ Arquivo de mapeamento vazio ou inválido.")
-        return None
-    print(f"  ✅ {len(mapeamento)} mapeamento(s) carregados")
+    print(f"  ✅ {len(mapeamento)} filial(is) com e-mail carregada(s) do banco")
     return mapeamento
 
 
@@ -158,7 +150,7 @@ def executar_envio_avulso():
             return
         print(f"  ✅ {len(arquivos)} arquivo(s) encontrado(s)")
 
-        mapeamento = _selecionar_mapeamento()
+        mapeamento = _carregar_mapeamento()
         if not mapeamento:
             return
 
@@ -184,13 +176,13 @@ def executar_envio_avulso():
         nome_anexo = os.path.basename(caminho_anexo)
         print(f"  ✅ Anexo: {nome_anexo}")
 
-        mapeamento = _selecionar_mapeamento()
+        mapeamento = _carregar_mapeamento()
         if not mapeamento:
             return
         envios = _montar_envios_para_todos(mapeamento, arquivo=nome_anexo)
 
     else:  # modo == "3"
-        mapeamento = _selecionar_mapeamento()
+        mapeamento = _carregar_mapeamento()
         if not mapeamento:
             return
         envios = _montar_envios_para_todos(mapeamento)
