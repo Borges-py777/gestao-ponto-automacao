@@ -250,6 +250,32 @@ def carregar_mapeamento_emails(origem: str | None = None) -> dict:
     return mapa
 
 
+def competencia_da_pasta(caminho: str) -> str | None:
+    """
+    Extrai a competência (AAAA-MM) de um caminho, pela convenção de
+    organização dos exports do Protheus — .../PONTO/<ano>/<mes>/... (ex.:
+    '.../2026/09/Divergencias Semanais/Saida' → competência '2026-09', que é
+    o ciclo 12/08 a 11/09; '.../2026/04/Relatorio de FALTAS' → '2026-04').
+    É mais confiável que a data do relógio: reflete a intenção de quem
+    salvou o arquivo (a que competência ele pertence), não o dia em que o
+    processo rodou — importante quando um arquivo chega atrasado.
+
+    Usado tanto para o envio semanal de divergências (onde a competência é
+    reconvertida no ciclo 12→11 por DB.calcular_ciclo_fechamento) quanto
+    para faltas (onde a competência já é o mês calendário puro).
+
+    Retorna None se não achar esse padrão no caminho (ex.: pasta de teste
+    fora da estrutura /PONTO/<ano>/<mes>/).
+    """
+    m = re.search(r"[\\/](\d{4})[\\/](\d{2})[\\/]", caminho.replace("\\", "/") + "/")
+    if not m:
+        return None
+    ano, mes = m.group(1), m.group(2)
+    if not (2000 <= int(ano) <= 2100 and 1 <= int(mes) <= 12):
+        return None
+    return f"{ano}-{mes}"
+
+
 def extrair_sigla_do_arquivo(nome_arquivo: str, interativo: bool = False,
                              mapa_siglas: dict | None = None) -> str:
     """

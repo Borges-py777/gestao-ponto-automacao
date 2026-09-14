@@ -54,6 +54,7 @@ from utils import (  # noqa: E402  type: ignore[import-untyped]
     registrar_log, logo_para_base64, CAMINHO_LOGO,
     selecionar_pasta, selecionar_arquivo,
     carregar_mapeamento_emails, extrair_sigla_do_arquivo, listar_arquivos_pasta,
+    competencia_da_pasta,
     salvar_historico, carregar_historico,
     alertas_pendentes, periodo_mensal_atual,
     executar_lote_envios, abrir_relatorio,
@@ -988,17 +989,42 @@ def _confirmar_e_enviar(envios, nao_encontrados, pasta, periodo,
 
 def executar_envio_faltas_individual_auto(pasta: str, caminho_mapeamento: str = "",
                                           competencia: str = "", template: str = "1",
-                                          dry_run: bool = False) -> dict:
+                                          dry_run: bool = False,
+                                          forcar_competencia: str = "") -> dict:
     """
     Versão não-interativa de executar_envio_faltas_individual(): recebe pasta
     e mapeamento prontos em vez de abrir tkinter, e não pede confirmação.
     Levanta RuntimeError com mensagem clara em caso de falha de validação.
 
+    A competência é decidida nesta ordem de prioridade:
+    1. `forcar_competencia` (AAAA-MM), se informado — uso manual/backfill,
+       sempre vence.
+    2. Competência extraída do caminho de `pasta`, pela convenção
+       .../PONTO/<ano>/<mes>/... (ver `utils.competencia_da_pasta`) — reflete
+       a intenção de quem salvou o arquivo, não depende do relógio.
+    3. `competencia` (obrigatório no CLI), se a pasta não seguir esse padrão.
+
     Com dry_run=True: simula o envio (ver _confirmar_e_enviar) sem conectar
     no SMTP nem gravar no banco.
     """
     data_inicio = agora_br().strftime("%Y-%m-%d %H:%M")
-    periodo = competencia
+
+    if forcar_competencia:
+        periodo = forcar_competencia
+        print(f"  ⚠️  --forcar-competencia ativo: usando {periodo}.")
+    else:
+        competencia_pasta = competencia_da_pasta(pasta)
+        if competencia_pasta:
+            periodo = competencia_pasta
+            print(f"  📁 Competência derivada da pasta: {periodo}.")
+        else:
+            periodo = competencia
+
+    if not periodo:
+        raise RuntimeError(
+            "Competência não informada: a pasta não segue a convenção "
+            ".../PONTO/<ano>/<mes>/... e nenhum --competencia/--forcar-competencia foi passado."
+        )
 
     if not os.path.isdir(pasta):
         raise RuntimeError(f"Pasta não encontrada: {pasta}")
@@ -1077,17 +1103,42 @@ def executar_envio_faltas_individual_auto(pasta: str, caminho_mapeamento: str = 
 
 def executar_envio_faltas_geral_auto(caminho_geral: str, caminho_mapeamento: str = "",
                                      competencia: str = "", template: str = "1",
-                                     dry_run: bool = False) -> dict:
+                                     dry_run: bool = False,
+                                     forcar_competencia: str = "") -> dict:
     """
     Versão não-interativa de executar_envio_faltas_geral(): recebe o arquivo
     GERAL e o mapeamento prontos em vez de abrir tkinter, e não pede
     confirmação. Levanta RuntimeError com mensagem clara em caso de falha.
 
+    A competência é decidida nesta ordem de prioridade:
+    1. `forcar_competencia` (AAAA-MM), se informado — uso manual/backfill,
+       sempre vence.
+    2. Competência extraída do caminho de `caminho_geral`, pela convenção
+       .../PONTO/<ano>/<mes>/... (ver `utils.competencia_da_pasta`) — reflete
+       a intenção de quem salvou o arquivo, não depende do relógio.
+    3. `competencia` (obrigatório no CLI), se o caminho não seguir esse padrão.
+
     Com dry_run=True: simula o envio (ver _confirmar_e_enviar) sem conectar
     no SMTP nem gravar no banco.
     """
     data_inicio = agora_br().strftime("%Y-%m-%d %H:%M")
-    periodo = competencia
+
+    if forcar_competencia:
+        periodo = forcar_competencia
+        print(f"  ⚠️  --forcar-competencia ativo: usando {periodo}.")
+    else:
+        competencia_pasta = competencia_da_pasta(caminho_geral)
+        if competencia_pasta:
+            periodo = competencia_pasta
+            print(f"  📁 Competência derivada da pasta: {periodo}.")
+        else:
+            periodo = competencia
+
+    if not periodo:
+        raise RuntimeError(
+            "Competência não informada: o caminho não segue a convenção "
+            ".../PONTO/<ano>/<mes>/... e nenhum --competencia/--forcar-competencia foi passado."
+        )
 
     if not os.path.isfile(caminho_geral):
         raise RuntimeError(f"Arquivo GERAL não encontrado: {caminho_geral}")
@@ -1149,7 +1200,13 @@ def _cli_faltas():
     parser.add_argument("--mapeamento",
                         help="[opcional] Arquivo .txt/.csv SIGLA → e-mail. Se omitido, "
                              "usa a tabela emails_filiais do banco.")
-    parser.add_argument("--competencia", help="Competência/período de referência, formato AAAA-MM.")
+    parser.add_argument("--competencia", help="Competência/período de referência, formato AAAA-MM. "
+                             "Só é usado se não for possível derivar a competência do caminho "
+                             "da pasta/arquivo (convenção .../PONTO/<ano>/<mes>/...).")
+    parser.add_argument("--forcar-competencia",
+                        help="[opcional] Uso manual/backfill: força a competência AAAA-MM em "
+                             "vez da derivada do caminho ou de --competencia. Use para reenviar "
+                             "um mês já fechado fora da pasta correspondente.")
     parser.add_argument("--template", default="1", choices=["1", "2"],
                         help="Template de e-mail (padrão: 1).")
     parser.add_argument("--dry-run", action="store_true",
@@ -1169,8 +1226,10 @@ def _cli_faltas():
     if args.modo not in ("individual", "geral"):
         print("Erro: --auto requer --modo individual|geral.", file=sys.stderr)
         sys.exit(1)
-    if not args.competencia:
-        print("Erro: --auto requer --competencia.", file=sys.stderr)
+    if not args.competencia and not args.forcar_competencia:
+        print("Erro: --auto requer --competencia ou --forcar-competencia (usado apenas se "
+              "não for possível derivar a competência do caminho da pasta/arquivo).",
+              file=sys.stderr)
         sys.exit(1)
 
     try:
@@ -1184,6 +1243,7 @@ def _cli_faltas():
                 competencia=args.competencia,
                 template=args.template,
                 dry_run=args.dry_run,
+                forcar_competencia=args.forcar_competencia,
             )
         else:
             if not args.arquivo:
@@ -1195,6 +1255,7 @@ def _cli_faltas():
                 competencia=args.competencia,
                 template=args.template,
                 dry_run=args.dry_run,
+                forcar_competencia=args.forcar_competencia,
             )
     except Exception as e:
         print(f"Erro: {e}", file=sys.stderr)

@@ -22,7 +22,6 @@ Dependências: pip install openpyxl python-dotenv
 
 import argparse
 import os
-import re
 import sys
 import json
 import time
@@ -45,6 +44,7 @@ from utils import (  # noqa: E402  type: ignore[import-untyped]
     registrar_log, logo_para_base64, CAMINHO_LOGO,
     selecionar_pasta,
     carregar_mapeamento_emails, extrair_sigla_do_arquivo, listar_arquivos_pasta,
+    competencia_da_pasta,
     salvar_historico, carregar_historico,
     alertas_pendentes,
     executar_lote_envios, abrir_relatorio,
@@ -712,26 +712,6 @@ def executar_envio_semanal():
 # 🤖 MODO AUTOMÁTICO — chamada não-interativa (n8n / Task Scheduler)
 # =============================================================================
 
-def _competencia_da_pasta(pasta: str) -> str | None:
-    """Extrai a competência (AAAA-MM) do caminho da pasta, pela convenção de
-    organização dos exports do Protheus — .../PONTO/<ano>/<mes>/... (ex.:
-    '.../2026/09/Divergencias Semanais/Saida' → competência '2026-09', que é
-    justamente o ciclo 12/08 a 11/09). É mais confiável que a data do
-    relógio: reflete a intenção de quem salvou o arquivo (a que ciclo ele
-    pertence), não o dia em que ele chegou.
-
-    Retorna None se não achar esse padrão no caminho (ex.: pasta de teste
-    fora da estrutura /PONTO/<ano>/<mes>/).
-    """
-    m = re.search(r"[\\/](\d{4})[\\/](\d{2})[\\/]", pasta.replace("\\", "/") + "/")
-    if not m:
-        return None
-    ano, mes = m.group(1), m.group(2)
-    if not (2000 <= int(ano) <= 2100 and 1 <= int(mes) <= 12):
-        return None
-    return f"{ano}-{mes}"
-
-
 def executar_envio_semanal_auto(pasta: str, caminho_mapeamento: str = "",
                                 competencia: str = "", template: str = "1",
                                 dry_run: bool = False,
@@ -746,8 +726,8 @@ def executar_envio_semanal_auto(pasta: str, caminho_mapeamento: str = "",
     1. `forcar_competencia` (AAAA-MM), se informado — uso manual/backfill,
        sempre vence.
     2. Competência extraída do caminho de `pasta`, pela convenção
-       .../PONTO/<ano>/<mes>/... (ver `_competencia_da_pasta`) — reflete a
-       intenção de quem salvou o arquivo, não depende do relógio.
+       .../PONTO/<ano>/<mes>/... (ver `utils.competencia_da_pasta`) — reflete
+       a intenção de quem salvou o arquivo, não depende do relógio.
     3. Ciclo de fechamento vigente (DB.competencia_do_ciclo_atual()), se a
        pasta não seguir esse padrão — fallback pelo relógio da máquina.
 
@@ -769,10 +749,11 @@ def executar_envio_semanal_auto(pasta: str, caminho_mapeamento: str = "",
     data_inicio = agora_br().strftime("%Y-%m-%d %H:%M")
 
     # Prioridade: forcar_competencia > competência derivada da pasta (ver
-    # _competencia_da_pasta) > ciclo vigente pelo relógio. A pasta é o sinal
-    # mais confiável em uso normal: reflete a que ciclo o arquivo pertence
-    # (ex.: .../2026/09/... → competência 2026-09, ciclo 12/08 a 11/09),
-    # independente de o arquivo ter chegado atrasado em relação ao dia 11.
+    # utils.competencia_da_pasta) > ciclo vigente pelo relógio. A pasta é o
+    # sinal mais confiável em uso normal: reflete a que ciclo o arquivo
+    # pertence (ex.: .../2026/09/... → competência 2026-09, ciclo 12/08 a
+    # 11/09), independente de o arquivo ter chegado atrasado em relação ao
+    # dia 11.
     if forcar_competencia:
         ciclo_forcado = DB.calcular_ciclo_fechamento(forcar_competencia)
         if not ciclo_forcado.get("ciclo_fechamento"):
@@ -784,7 +765,7 @@ def executar_envio_semanal_auto(pasta: str, caminho_mapeamento: str = "",
         print(f"  ⚠️  --forcar-competencia ativo: usando {periodo} "
               f"({ciclo_forcado['ciclo_fechamento']}) em vez do ciclo vigente.")
     else:
-        competencia_pasta = _competencia_da_pasta(pasta)
+        competencia_pasta = competencia_da_pasta(pasta)
         if competencia_pasta:
             periodo = competencia_pasta
             ciclo_pasta = DB.calcular_ciclo_fechamento(periodo).get("ciclo_fechamento") or "—"
