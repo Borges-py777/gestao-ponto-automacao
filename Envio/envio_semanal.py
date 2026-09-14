@@ -22,6 +22,7 @@ Dependências: pip install openpyxl python-dotenv
 
 import argparse
 import os
+import re
 import sys
 import json
 import time
@@ -711,18 +712,47 @@ def executar_envio_semanal():
 # 🤖 MODO AUTOMÁTICO — chamada não-interativa (n8n / Task Scheduler)
 # =============================================================================
 
+def _competencia_da_pasta(pasta: str) -> str | None:
+    """Extrai a competência (AAAA-MM) do caminho da pasta, pela convenção de
+    organização dos exports do Protheus — .../PONTO/<ano>/<mes>/... (ex.:
+    '.../2026/09/Divergencias Semanais/Saida' → competência '2026-09', que é
+    justamente o ciclo 12/08 a 11/09). É mais confiável que a data do
+    relógio: reflete a intenção de quem salvou o arquivo (a que ciclo ele
+    pertence), não o dia em que ele chegou.
+
+    Retorna None se não achar esse padrão no caminho (ex.: pasta de teste
+    fora da estrutura /PONTO/<ano>/<mes>/).
+    """
+    m = re.search(r"[\\/](\d{4})[\\/](\d{2})[\\/]", pasta.replace("\\", "/") + "/")
+    if not m:
+        return None
+    ano, mes = m.group(1), m.group(2)
+    if not (2000 <= int(ano) <= 2100 and 1 <= int(mes) <= 12):
+        return None
+    return f"{ano}-{mes}"
+
+
 def executar_envio_semanal_auto(pasta: str, caminho_mapeamento: str = "",
                                 competencia: str = "", template: str = "1",
-                                dry_run: bool = False) -> dict:
+                                dry_run: bool = False,
+                                forcar_competencia: str = "") -> dict:
     """
     Versão não-interativa de executar_envio_semanal(): recebe pasta e
     mapeamento prontos, não abre tkinter, não pede confirmação e não abre o
     relatório no navegador. Reaproveita as mesmas funções de
     contagem/envio/governança da rotina interativa.
 
-    A competência NÃO vem do parâmetro: é sempre o ciclo de fechamento
-    vigente (DB.competencia_do_ciclo_atual()). O parâmetro `competencia` é
-    só um palpite — se divergir do ciclo vigente, é ignorado com um aviso.
+    A competência é decidida nesta ordem de prioridade:
+    1. `forcar_competencia` (AAAA-MM), se informado — uso manual/backfill,
+       sempre vence.
+    2. Competência extraída do caminho de `pasta`, pela convenção
+       .../PONTO/<ano>/<mes>/... (ver `_competencia_da_pasta`) — reflete a
+       intenção de quem salvou o arquivo, não depende do relógio.
+    3. Ciclo de fechamento vigente (DB.competencia_do_ciclo_atual()), se a
+       pasta não seguir esse padrão — fallback pelo relógio da máquina.
+
+    `competencia` (o palpite que o n8n manda, ex.: $now.format('yyyy-MM'))
+    só é usado para o aviso de divergência no caso 3 — nunca decide sozinho.
 
     Com dry_run=True: executa toda a leitura/contagem e gera o relatório
     HTML normalmente, mas não conecta no SMTP (nenhum e-mail é enviado de
@@ -738,18 +768,33 @@ def executar_envio_semanal_auto(pasta: str, caminho_mapeamento: str = "",
     """
     data_inicio = agora_br().strftime("%Y-%m-%d %H:%M")
 
-    # O envio semanal é sempre sobre o ciclo de fechamento vigente (dia 12 do
-    # mês anterior → dia 11 deste mês). O n8n passa --competencia como o mês
-    # corrente do calendário ($now.format('yyyy-MM')), que fica um ciclo atrás
-    # sempre que a rotina roda depois do dia 11. Derivamos do relógio da
-    # máquina (mesma lógica do menu interativo) e tratamos --competencia como
-    # um palpite: se não bater com o ciclo vigente, avisamos e seguimos com o
-    # vigente.
-    periodo_vigente = DB.competencia_do_ciclo_atual()
-    if competencia and competencia != periodo_vigente:
-        print(f"  ⚠️  --competencia {competencia} não corresponde ao ciclo "
-              f"vigente ({periodo_vigente}); usando {periodo_vigente}.")
-    periodo = periodo_vigente
+    # Prioridade: forcar_competencia > competência derivada da pasta (ver
+    # _competencia_da_pasta) > ciclo vigente pelo relógio. A pasta é o sinal
+    # mais confiável em uso normal: reflete a que ciclo o arquivo pertence
+    # (ex.: .../2026/09/... → competência 2026-09, ciclo 12/08 a 11/09),
+    # independente de o arquivo ter chegado atrasado em relação ao dia 11.
+    if forcar_competencia:
+        ciclo_forcado = DB.calcular_ciclo_fechamento(forcar_competencia)
+        if not ciclo_forcado.get("ciclo_fechamento"):
+            raise RuntimeError(
+                f"--forcar-competencia inválida: '{forcar_competencia}' "
+                "(formato esperado AAAA-MM)."
+            )
+        periodo = forcar_competencia
+        print(f"  ⚠️  --forcar-competencia ativo: usando {periodo} "
+              f"({ciclo_forcado['ciclo_fechamento']}) em vez do ciclo vigente.")
+    else:
+        competencia_pasta = _competencia_da_pasta(pasta)
+        if competencia_pasta:
+            periodo = competencia_pasta
+            ciclo_pasta = DB.calcular_ciclo_fechamento(periodo).get("ciclo_fechamento") or "—"
+            print(f"  📁 Competência derivada da pasta: {periodo} ({ciclo_pasta}).")
+        else:
+            periodo_vigente = DB.competencia_do_ciclo_atual()
+            if competencia and competencia != periodo_vigente:
+                print(f"  ⚠️  --competencia {competencia} não corresponde ao ciclo "
+                      f"vigente ({periodo_vigente}); usando {periodo_vigente}.")
+            periodo = periodo_vigente
 
     if not os.path.isdir(pasta):
         raise RuntimeError(f"Pasta não encontrada: {pasta}")
@@ -931,6 +976,11 @@ def _cli_semanal():
                         help="[opcional] Palpite de competência AAAA-MM. O modo --auto "
                              "sempre usa o ciclo vigente calculado pelo relógio da máquina; "
                              "se este valor divergir, é ignorado com um aviso.")
+    parser.add_argument("--forcar-competencia",
+                        help="[opcional] Uso manual/backfill: força a competência AAAA-MM "
+                             "(e o período/{periodo} do e-mail) em vez do ciclo vigente "
+                             "calculado automaticamente. Use para reenviar um ciclo já "
+                             "fechado fora da janela em que ele seria o vigente.")
     parser.add_argument("--template", default="1", choices=["1", "2"],
                         help="Template de e-mail (padrão: 1).")
     parser.add_argument("--dry-run", action="store_true",
@@ -958,6 +1008,7 @@ def _cli_semanal():
             competencia=args.competencia,
             template=args.template,
             dry_run=args.dry_run,
+            forcar_competencia=args.forcar_competencia,
         )
     except Exception as e:
         print(f"Erro: {e}", file=sys.stderr)
