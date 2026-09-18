@@ -375,24 +375,25 @@ def contar_faltas_geral(caminho_arquivo: str) -> dict:
 # ✍️  TEMPLATES DE E-MAIL — FALTAS
 # =============================================================================
 
-# Prazo de retorno do e-mail de faltas: sempre dia 21 do mesmo mês do fim do
-# ciclo. Como o ciclo (ver Utils/db_manager.py) sempre termina no dia 11, isso
-# equivale a 10 dias corridos após o fechamento. Não há ajuste automático
-# para fim de semana — se cair em sáb/dom, ajustar manualmente com o
-# template "Personalizado" (3) nesse mês.
-DIA_PRAZO_RETORNO_FALTAS = 21
+# Prazo de retorno do e-mail de faltas: 3 dias corridos a partir da data do
+# envio (não da competência) — se enviado hoje, vence daqui a 3 dias. Sem
+# ajuste automático para fim de semana — se cair em sáb/dom, ajustar
+# manualmente com o template "Personalizado" (3) nesse envio.
+DIAS_PRAZO_RETORNO_FALTAS = 3
 
 _DIAS_SEMANA_PT = ["SEGUNDA FEIRA", "TERÇA FEIRA", "QUARTA FEIRA", "QUINTA FEIRA",
                    "SEXTA FEIRA", "SÁBADO", "DOMINGO"]
 
 
-def _periodo_e_prazo_faltas(competencia: str) -> tuple:
+def _periodo_e_prazo_faltas(competencia: str, data_envio: datetime | None = None) -> tuple:
     """
     A partir da competência ('AAAA-MM'), calcula o texto do período do ciclo
-    ('12/06 a 11/07') e o texto do prazo de retorno ('21/07 TERÇA FEIRA até
-    as 18h:00'), usados nos placeholders {periodo_ciclo} e {prazo_retorno}
-    do corpo do e-mail de faltas. Reaproveita DB.calcular_ciclo_fechamento(),
-    a mesma função usada por envio_semanal.py.
+    ('12/06 a 11/07'), usado no placeholder {periodo_ciclo}, e o texto do
+    prazo de retorno (3 dias corridos após `data_envio` — ex.: envio em
+    17/09 → '20/09 DOMINGO até as 18h:00'), usado no placeholder
+    {prazo_retorno} do corpo do e-mail de faltas. `data_envio` default
+    (None) usa agora_br(). Reaproveita DB.calcular_ciclo_fechamento(), a
+    mesma função usada por envio_semanal.py, só para o período do ciclo.
     """
     ciclo = DB.calcular_ciclo_fechamento(competencia)
     data_inicio, data_fim = ciclo.get("data_inicio"), ciclo.get("data_fim")
@@ -403,7 +404,7 @@ def _periodo_e_prazo_faltas(competencia: str) -> tuple:
     dt_fim = datetime.strptime(data_fim, "%Y-%m-%d")
     periodo_texto = f"{dt_ini.strftime('%d/%m')} a {dt_fim.strftime('%d/%m')}"
 
-    dt_prazo = dt_fim.replace(day=DIA_PRAZO_RETORNO_FALTAS)
+    dt_prazo = (data_envio or agora_br()) + timedelta(days=DIAS_PRAZO_RETORNO_FALTAS)
     dia_semana = _DIAS_SEMANA_PT[dt_prazo.weekday()]
     prazo_texto = f"{dt_prazo.strftime('%d/%m')} {dia_semana} até as 18h:00"
 
@@ -463,7 +464,8 @@ def editor_email_faltas(periodo: str = "") -> tuple:
 
     escolha = input("  Template (1/2/3): ").strip() or "1"
     template = TEMPLATES_FALTAS.get(escolha, TEMPLATES_FALTAS["1"])
-    prazo = (agora_br() + timedelta(days=3)).strftime("%d/%m/%Y")
+    data_envio = agora_br()
+    prazo = (data_envio + timedelta(days=DIAS_PRAZO_RETORNO_FALTAS)).strftime("%d/%m/%Y")
 
     if template["assunto"] is None:
         base_assunto = input("  Assunto: ").strip() or "Relatório de Faltas"
@@ -477,7 +479,7 @@ def editor_email_faltas(periodo: str = "") -> tuple:
         corpo = "\n".join(linhas).strip(
         ) or "Segue em anexo o relatório de faltas."
     else:
-        periodo_ciclo, prazo_retorno = _periodo_e_prazo_faltas(periodo)
+        periodo_ciclo, prazo_retorno = _periodo_e_prazo_faltas(periodo, data_envio)
         base_assunto = template["assunto"]
         corpo = (
             template["corpo"]
@@ -841,8 +843,9 @@ def _confirmar_e_enviar(envios, nao_encontrados, pasta, periodo,
                 "Template 'personalizado' (3) exige corpo definido manualmente — "
                 "use template 1 ou 2 no modo --auto."
             )
-        prazo = (agora_br() + timedelta(days=3)).strftime("%d/%m/%Y")
-        periodo_ciclo, prazo_retorno = _periodo_e_prazo_faltas(periodo)
+        data_envio = agora_br()
+        prazo = (data_envio + timedelta(days=DIAS_PRAZO_RETORNO_FALTAS)).strftime("%d/%m/%Y")
+        periodo_ciclo, prazo_retorno = _periodo_e_prazo_faltas(periodo, data_envio)
         base_assunto = template_info["assunto"]
         corpo = (
             template_info["corpo"]
