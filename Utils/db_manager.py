@@ -4,9 +4,9 @@ db_manager.py
 Gerenciador do banco de dados — PostgreSQL (Supabase), via database.py.
 
 Fonte de verdade em produção: Postgres (conexão lida de DATABASE_URL).
-O sqlite3 ainda aparece neste arquivo só na seção de BACKUP AUTOMÁTICO
-legada, que opera sobre uma cópia local opcional (Data/gestao_ponto.db) —
-não é mais o banco usado pelas funções de leitura/gravação abaixo.
+O sqlite3 ainda aparece neste arquivo só na seção de BACKUP AUTOMÁTICO, que
+exporta as tabelas do Postgres para uma cópia local (Data/backups/*.db) —
+não é o banco usado pelas funções de leitura/gravação abaixo, é só backup.
 
 Tabelas:
   • envios_divergencias  — histórico mensal de divergências de ponto
@@ -36,8 +36,7 @@ By: LuCa$
 import os
 import re
 import json
-import sqlite3   # usado só pela seção legada de BACKUP AUTOMÁTICO (cópia local)
-import shutil
+import sqlite3   # usado só pela seção de BACKUP AUTOMÁTICO (exporta Postgres → .db local)
 import threading
 from datetime import datetime, timedelta
 
@@ -1680,21 +1679,28 @@ def meses_disponiveis_banco_horas() -> list[str]:
 # =============================================================================
 # 💾 BACKUP AUTOMÁTICO
 # =============================================================================
+# Exporta as tabelas do Postgres (fonte de verdade) para um .db SQLite local
+# em Data/backups/ — redundância de segurança caso o Supabase fique
+# inacessível, não um mecanismo de leitura/gravação do app (o app sempre lê
+# e grava direto no Postgres).
 
 BACKUP_DIR      = os.path.join(os.path.dirname(DB_PATH), "backups")
 BACKUP_RETENCAO = 30   # dias — backups mais antigos são removidos automaticamente
 
+_TABELAS_BACKUP = (
+    "envios_divergencias", "envios_faltas", "resumo_mensal", "fechamentos",
+    "historico_indicadores", "historico_fechamentos_ponto", "emails_filiais",
+    "banco_horas_filiais", "banco_horas_top_colaboradores",
+)
+
 
 def fazer_backup(forcar: bool = False) -> str | None:
     """
-    Copia o banco para Data/backups/gestao_ponto_AAAA-MM-DD.db.
+    Exporta as tabelas do Postgres para Data/backups/gestao_ponto_AAAA-MM-DD.db.
     Por padrão só faz um backup por dia (ignora se já existir).
     Com forcar=True cria mesmo que já exista (sobrescreve).
-    Retorna o caminho do arquivo de backup ou None se não foi necessário.
+    Retorna o caminho do arquivo de backup ou None se não foi necessário/falhou.
     """
-    if not os.path.exists(DB_PATH):
-        return None
-
     os.makedirs(BACKUP_DIR, exist_ok=True)
     nome_backup = f"gestao_ponto_{agora_br().strftime('%Y-%m-%d')}.db"
     caminho_backup = os.path.join(BACKUP_DIR, nome_backup)
@@ -1702,24 +1708,43 @@ def fazer_backup(forcar: bool = False) -> str | None:
     if not forcar and os.path.exists(caminho_backup):
         return None   # já foi feito hoje
 
-    # Usa a API do SQLite para backup seguro (não copia arquivo aberto)
+    # Grava num .tmp e só troca pelo definitivo no final — evita deixar um
+    # backup pela metade se a exportação falhar no meio do caminho.
+    caminho_tmp = caminho_backup + ".tmp"
+    if os.path.exists(caminho_tmp):
+        os.remove(caminho_tmp)
+
+    dst = None
     try:
-        src = sqlite3.connect(DB_PATH)
-        dst = sqlite3.connect(caminho_backup)
-        src.backup(dst)
-        src.close()
+        dst = sqlite3.connect(caminho_tmp)
+        with _conn() as con:
+            for tabela in _TABELAS_BACKUP:
+                cur = con.execute(f"SELECT * FROM {tabela}")
+                colunas = [d.name for d in cur.description]
+                linhas = cur.fetchall()
+                cols_sql = ", ".join(f'"{c}"' for c in colunas)
+                dst.execute(f"CREATE TABLE \"{tabela}\" ({cols_sql})")
+                if linhas:
+                    placeholders = ", ".join("?" * len(colunas))
+                    dst.executemany(
+                        f"INSERT INTO \"{tabela}\" VALUES ({placeholders})",
+                        [tuple(row[c] for c in colunas) for row in linhas],
+                    )
+        dst.commit()
         dst.close()
+        os.replace(caminho_tmp, caminho_backup)
         _limpar_backups_antigos()
         return caminho_backup
     except Exception as e:
-        # Fallback: cópia simples
+        if dst is not None:
+            dst.close()
         try:
-            shutil.copy2(DB_PATH, caminho_backup)
-            _limpar_backups_antigos()
-            return caminho_backup
-        except Exception as e2:
-            registrar_log(f"Erro no backup: {e} / {e2}")
-            return None
+            if os.path.exists(caminho_tmp):
+                os.remove(caminho_tmp)
+        except Exception:
+            pass
+        registrar_log(f"Erro no backup: {e}")
+        return None
 
 
 def _limpar_backups_antigos():
@@ -1759,8 +1784,11 @@ def listar_backups() -> list[dict]:
 
 def restaurar_backup(caminho_backup: str) -> bool:
     """
-    Restaura um backup sobrescrevendo o banco atual.
-    Faz um backup do banco atual antes de restaurar (segurança).
+    Restaura um backup por cima da cópia local (Data/gestao_ponto.db) —
+    NÃO grava de volta no Postgres. Útil só para inspecionar um backup
+    antigo localmente (ex.: abrir com um cliente SQLite); para restaurar de
+    fato os dados de produção é preciso importar o .db no Postgres manualmente.
+    Faz um backup do estado atual antes de restaurar (segurança).
     """
     if not os.path.exists(caminho_backup):
         return False
