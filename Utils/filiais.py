@@ -46,6 +46,11 @@ MAPA_CODIGO_SIGLA: dict[str, str] = {v: k for k, v in MAPA_SIGLA_CODIGO.items()}
 MAPA_DEPTO_SIGLA_CDPA: dict[str, str] = {
     "64": "ALT", "65": "MTB", "66": "BL1",
     "67": "BL2", "68": "CAS", "69": "PRG",
+    # "CPA-VEND" não é sigla de filial real — é só um rótulo interno para
+    # rotear os vendedores do CNPJ da CDPA (COD.DEPT 10, DESC.DEPT "VENDAS")
+    # para a colaboradora responsável por eles, em vez do responsável geral
+    # da CDPA. Precisa de uma linha em emails_filiais com essa sigla.
+    "10": "CPA-VEND",
 }
 
 # Siglas que aparecem no nome de arquivos exportados mas não correspondem à
