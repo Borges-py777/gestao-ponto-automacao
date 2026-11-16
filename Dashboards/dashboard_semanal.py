@@ -2337,8 +2337,9 @@ with tab_gov:
             f'<div style="font-size:1.05rem;font-weight:600;color:{C["txt"]};margin-top:3px;">'
             f'Histórico de Fechamentos do Processo de Ponto</div>'
             f'<div style="font-size:.78rem;color:{C["txt3"]};margin-top:4px;">'
-            f'Ciclo por competência: início dia {DB.DIA_INICIO_TRATAMENTO}, '
-            f'prazo dia {DB.DIA_PRAZO_FECHAMENTO} do mesmo mês · '
+            f'Competência = mês em que o ciclo termina (ex.: Out = 12/09 a 11/10) · '
+            f'Tratamento: do dia {DB.DIA_INICIO_TRATAMENTO} ao dia {DB.DIA_PRAZO_FECHAMENTO}, '
+            f'no mês da própria competência (ex.: Out = 12/10 a 24/10) · '
             f'Para gráficos de tendência, use a aba '
             f'<strong style="color:{C["txt2"]};">Tendências</strong></div>'
             f'</div>',
@@ -2471,7 +2472,7 @@ with tab_gov:
         # ── Tabela histórica de fechamentos ──────────────────────────────
         _sec("Histórico", "Registros por Competência")
         # ── Tabela histórica de fechamentos ──────────────────────────────
-        _ghd_cols = ["Competência", "Início", "Conclusão", "Dias", "Diverg.", "Faltas",
+        _ghd_cols = ["Competência · ciclo dos dados", "Início do tratamento", "Conclusão", "Dias", "Diverg.", "Faltas",
                      "Filiais", "Pendências", "Responsável", "Status"]
         _ghd_html = "".join(
             f'<th style="padding:10px 14px;text-align:left;font-size:.7rem;font-weight:600;'
@@ -2481,7 +2482,11 @@ with tab_gov:
         _ghrows = ""
         for _gi, (_, _gr) in enumerate(_hfp.iterrows()):
             _gbbg = C["bg_card"] if _gi % 2 == 0 else C["bg_row"]
-            _gcomp = _fmt_comp_gov(str(_gr.get("competencia", "—")))
+            _gcomp_raw = str(_gr.get("competencia", "—"))
+            _gcomp = (
+                f'{_fmt_comp_gov(_gcomp_raw)} '
+                f'<span style="font-size:.7rem;color:{C["txt3"]};">· {_fmt_periodo_comp(_gcomp_raw)}</span>'
+            )
             _ginicio = _fmt_data_br(_gr.get("data_inicio_tratamento"))
             _gfech = _fmt_data_br(_gr.get("data_fechamento"))
             _gdias = _gr.get("dias_para_fechamento")
@@ -2545,7 +2550,7 @@ with tab_gov:
         # ── Export CSV ────────────────────────────────────────────────────
         _gexp_map = {
             "competencia":              "Competência",
-            "data_inicio_tratamento":   "Início",
+            "data_inicio_tratamento":   "Início do Tratamento",
             "data_fechamento":          "Conclusão",
             "dias_para_fechamento":     "Dias",
             "prazo_previsto":           "Prazo Previsto",
@@ -2576,15 +2581,31 @@ with tab_gov:
 
         # ── Formulário: Registrar / Atualizar Fechamento ─────────────────
         _sec("Registro Manual", "Registrar ou Atualizar Fechamento")
+        # Inclui a competência do ciclo que acabou de terminar e a do ciclo vigente
+        # mesmo sem linha na tabela (só passa a ter linha após sincronizar/enviar) —
+        # senão o fechamento acaba gravado na competência anterior por falta de opção.
+        _comp_vigente = DB.competencia_do_ciclo_atual()
+        _ano_v, _mes_v = int(_comp_vigente[:4]), int(_comp_vigente[5:7])
+        _comp_anterior = f"{_ano_v - 1}-12" if _mes_v == 1 else f"{_ano_v}-{_mes_v - 1:02d}"
         _comps_disp = sorted(
-            _hfp["competencia"].dropna().unique(), reverse=True)
+            set(_hfp["competencia"].dropna().unique()) | {_comp_anterior, _comp_vigente},
+            reverse=True)
+        # Padrão do formulário: a competência mais recente ainda não concluída
+        # (e não a mais futura), para não gravar o fechamento no ciclo errado.
+        _abertas = (
+            _hfp.loc[_hfp["status"] != "Concluído", "competencia"].dropna().tolist()
+            if "status" in _hfp.columns else []
+        )
+        _comp_padrao = max(_abertas) if _abertas else _comp_anterior
+        _idx_padrao = _comps_disp.index(_comp_padrao) if _comp_padrao in _comps_disp else 0
         with st.form("form_fechamento_ponto", clear_on_submit=True):
             _fc1, _fc2 = st.columns(2)
             with _fc1:
                 _fcomp = st.selectbox(
                     "Competência *",
                     options=_comps_disp,
-                    index=0,
+                    format_func=lambda c: f"{_fmt_comp_gov(c)}  ·  ciclo {_fmt_periodo_comp(c)}",
+                    index=_idx_padrao,
                     key="form_fech_comp",
                 )
                 _fstatus = st.selectbox(
