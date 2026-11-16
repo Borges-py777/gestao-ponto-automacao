@@ -331,6 +331,9 @@ def _criar_tabelas_impl():
     with _conn() as con:
         con.execute("ALTER TABLE historico_fechamentos_ponto ADD COLUMN IF NOT EXISTS data_inicio_periodo TEXT")
         con.execute("ALTER TABLE historico_fechamentos_ponto ADD COLUMN IF NOT EXISTS data_fim_periodo    TEXT")
+        # Pendências separadas por tipo (antes só havia o total somado em pendencias_remanescentes)
+        con.execute("ALTER TABLE historico_fechamentos_ponto ADD COLUMN IF NOT EXISTS pendencias_divergencias INTEGER")
+        con.execute("ALTER TABLE historico_fechamentos_ponto ADD COLUMN IF NOT EXISTS pendencias_faltas       INTEGER")
         # Retroativamente preenche registros existentes via SQL puro
         # PRINTF é específico do SQLite — vira LPAD no Postgres, e os
         # inteiros precisam de ::text explícito antes do ||
@@ -649,6 +652,50 @@ def atualizar_status_falta(sigla: str, mes: str, **campos) -> bool:
             )
             _atualizar_resumo_mensal(con, mes, "faltas")
             return cur.rowcount > 0
+
+
+def marcar_faltas_respondidas(competencia: str, excecoes: list[str] | None = None,
+                              data_resposta: str | None = None) -> dict:
+    """
+    Marca como 'Respondido' todas as faltas da competência que ainda estão
+    'Aguardando Resposta', exceto as filiais (siglas) em `excecoes`, que
+    continuam pendentes. Não mexe em filiais com outro status (Concluído,
+    Aguardando Ajuste, Erro...). Só Faltas — Divergências não têm controle de resposta.
+
+    `data_resposta` ('AAAA-MM-DD HH:MM'); omitido = agora (fuso de Brasília).
+    Atualiza também as pendências da linha de fechamento da competência.
+    Retorna {'marcadas': N, 'mantidas_pendentes': M}.
+    """
+    criar_tabelas()
+    excecoes = [s.strip() for s in (excecoes or []) if s and s.strip()]
+    data_resposta = data_resposta or agora_br().strftime("%Y-%m-%d %H:%M")
+
+    filtro_exc = ""
+    params: list = [data_resposta, competencia]
+    if excecoes:
+        filtro_exc = " AND sigla NOT IN (" + ",".join("?" * len(excecoes)) + ")"
+        params += excecoes
+
+    with _lock:
+        with _conn() as con:
+            cur = con.execute(
+                "UPDATE envios_faltas SET status_final = 'Respondido', respondeu = 1, "
+                "data_resposta = ? WHERE mes_referencia = ? "
+                "AND status_final = 'Aguardando Resposta'" + filtro_exc,
+                params,
+            )
+            marcadas = cur.rowcount
+            restantes = con.execute(
+                "SELECT COUNT(*) AS n FROM envios_faltas "
+                "WHERE mes_referencia = ? AND status_final = 'Aguardando Resposta'",
+                (competencia,),
+            ).fetchone()
+            _atualizar_resumo_mensal(con, competencia, "faltas")
+
+    # Fora do lock acima (salvar_historico_fechamento tem o próprio): refaz só os
+    # campos calculados da linha de fechamento, sem tocar em status/datas manuais.
+    salvar_historico_fechamento(calcular_fechamento_competencia(competencia), apenas_sync=True)
+    return {"marcadas": marcadas, "mantidas_pendentes": int(restantes["n"] if restantes else 0)}
 
 
 # =============================================================================
@@ -1123,6 +1170,8 @@ def calcular_fechamento_competencia(competencia: str) -> dict:
         "total_faltas":             total_fal,
         "total_filiais":            total_fil,
         "pendencias_remanescentes": pend_div + pend_fal,
+        "pendencias_divergencias":  pend_div,
+        "pendencias_faltas":        pend_fal,
     }
 
 
@@ -1154,8 +1203,9 @@ def salvar_historico_fechamento(dados: dict, apenas_sync: bool = False) -> bool:
                         (competencia, data_inicio_periodo, data_fim_periodo,
                          data_inicio_tratamento, prazo_previsto,
                          total_divergencias, total_faltas, total_filiais,
-                         pendencias_remanescentes, status)
-                    VALUES (?,?,?,?,?,?,?,?,?,'Aberto')
+                         pendencias_remanescentes, pendencias_divergencias,
+                         pendencias_faltas, status)
+                    VALUES (?,?,?,?,?,?,?,?,?,?,?,'Aberto')
                     ON CONFLICT(competencia) DO UPDATE SET
                         data_inicio_periodo      = excluded.data_inicio_periodo,
                         data_fim_periodo         = excluded.data_fim_periodo,
@@ -1165,6 +1215,8 @@ def salvar_historico_fechamento(dados: dict, apenas_sync: bool = False) -> bool:
                         total_faltas             = excluded.total_faltas,
                         total_filiais            = excluded.total_filiais,
                         pendencias_remanescentes = excluded.pendencias_remanescentes,
+                        pendencias_divergencias  = excluded.pendencias_divergencias,
+                        pendencias_faltas        = excluded.pendencias_faltas,
                         atualizado_em            = to_char(now() AT TIME ZONE 'America/Sao_Paulo', 'YYYY-MM-DD HH24:MI')
                 """, (
                     competencia,
@@ -1176,6 +1228,8 @@ def salvar_historico_fechamento(dados: dict, apenas_sync: bool = False) -> bool:
                     int(dados.get("total_faltas") or 0),
                     int(dados.get("total_filiais") or 0),
                     int(dados.get("pendencias_remanescentes") or 0),
+                    int(dados.get("pendencias_divergencias") or 0),
+                    int(dados.get("pendencias_faltas") or 0),
                 ))
             else:
                 # Calcula dias_para_fechamento quando ambas as datas estiverem disponíveis
@@ -1198,9 +1252,10 @@ def salvar_historico_fechamento(dados: dict, apenas_sync: bool = False) -> bool:
                         (competencia, data_inicio_periodo, data_fim_periodo,
                          data_inicio_tratamento, prazo_previsto,
                          total_divergencias, total_faltas, total_filiais,
-                         pendencias_remanescentes, dias_para_fechamento,
+                         pendencias_remanescentes, pendencias_divergencias,
+                         pendencias_faltas, dias_para_fechamento,
                          responsavel, data_fechamento, status, observacoes)
-                    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                     ON CONFLICT(competencia) DO UPDATE SET
                         data_inicio_periodo      = excluded.data_inicio_periodo,
                         data_fim_periodo         = excluded.data_fim_periodo,
@@ -1210,6 +1265,8 @@ def salvar_historico_fechamento(dados: dict, apenas_sync: bool = False) -> bool:
                         total_faltas             = excluded.total_faltas,
                         total_filiais            = excluded.total_filiais,
                         pendencias_remanescentes = excluded.pendencias_remanescentes,
+                        pendencias_divergencias  = excluded.pendencias_divergencias,
+                        pendencias_faltas        = excluded.pendencias_faltas,
                         dias_para_fechamento     = COALESCE(excluded.dias_para_fechamento,
                                                             historico_fechamentos_ponto.dias_para_fechamento),
                         responsavel     = COALESCE(excluded.responsavel,
@@ -1231,6 +1288,8 @@ def salvar_historico_fechamento(dados: dict, apenas_sync: bool = False) -> bool:
                     int(dados.get("total_faltas") or 0),
                     int(dados.get("total_filiais") or 0),
                     int(dados.get("pendencias_remanescentes") or 0),
+                    int(dados.get("pendencias_divergencias") or 0),
+                    int(dados.get("pendencias_faltas") or 0),
                     dias,
                     dados.get("responsavel") or None,
                     dados.get("data_fechamento") or None,

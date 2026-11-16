@@ -440,17 +440,6 @@ def _load_hfp() -> pd.DataFrame:
 
 
 
-def _salvar_status_fal(sigla: str, mes: str, status: str, respondeu: bool,
-                       data_resp: str | None = None, obs: str = ""):
-    try:
-        DB.atualizar_status_falta(
-            sigla=sigla, mes=mes, status_final=status,
-            respondeu=respondeu, data_resposta=data_resp, observacoes=obs,
-        )
-    except Exception as e:
-        st.warning(f"Erro ao salvar: {e}")
-
-
 # ═══════════════════════════════════════════════════════════════════════════
 # HELPERS VISUAIS
 # ═══════════════════════════════════════════════════════════════════════════
@@ -1424,10 +1413,22 @@ with tab_fal:
             tot_colab = int(df_fal_rec["qtd_colaboradores"].sum())
             med_falt = df_fal_rec["total_faltas"].mean(
             ) if not df_fal_rec.empty else float("nan")
-            tot_pend_f = len(df_fal[df_fal["status_final"] == "Aguardando Resposta"]
-                             ) if "status_final" in df_fal.columns else 0
-            tot_resp_f = int(df_fal["respondeu"].sum()
-                             ) if "respondeu" in df_fal.columns else 0
+            faltas_por_colab = (tot_falt / tot_colab) if tot_colab else float("nan")
+
+            # Variação do total de faltas frente à competência anterior (só sem filtros
+            # de período/filial, senão a comparação não seria equivalente).
+            _delta_falt = None
+            if not per_sel and not sig_sel and competencia_global:
+                _comps_ant_f = sorted(
+                    c for c in df_fal_full["mes_referencia"].dropna().unique()
+                    if c < competencia_global)
+                if _comps_ant_f:
+                    _df_ant_f = (df_fal_full[df_fal_full["mes_referencia"] == _comps_ant_f[-1]]
+                                 .sort_values("data_envio").groupby("sigla", as_index=False).last())
+                    _tot_ant_f = int(_df_ant_f["total_faltas"].sum())
+                    if _tot_ant_f:
+                        _delta_falt = (f"{(tot_falt - _tot_ant_f) / _tot_ant_f * 100:+.1f}% "
+                                       f"vs {_fmt_comp_gov(_comps_ant_f[-1])}")
 
             st.markdown(
                 f'<div style="display:flex;align-items:flex-end;justify-content:space-between;'
@@ -1447,15 +1448,16 @@ with tab_fal:
                 st.metric("Filiais c/ Falta",  tot_fil_f)
             with k2:
                 st.metric("Total de Faltas",
-                          f"{tot_falt:,}".replace(",", "."))
+                          f"{tot_falt:,}".replace(",", "."),
+                          delta=_delta_falt, delta_color="inverse")
             with k3:
                 st.metric("Colaboradores",      tot_colab)
             with k4:
                 st.metric("Média / Filial",
                           f"{med_falt:.1f}" if not pd.isna(med_falt) else "—")
             with k5:
-                st.metric("Pendentes",          tot_pend_f,
-                          delta=f"{tot_resp_f} responderam" if tot_resp_f else None)
+                st.metric("Faltas / Colaborador",
+                          f"{faltas_por_colab:.1f}" if not pd.isna(faltas_por_colab) else "—")
 
             st.markdown("---")
 
@@ -1570,16 +1572,20 @@ with tab_fal:
             st.markdown("---")
             _sec("Registros", "Detalhamento por Filial — Faltas")
             cols_tf = ["sigla", "email", "data_envio", "mes_referencia",
-                       "qtd_colaboradores", "total_faltas", "status_final"]
+                       "qtd_colaboradores", "total_faltas"]
             df_tab_f = df_fal[[
                 c for c in cols_tf if c in df_fal.columns]].copy()
+            df_tab_f["faltas_colab"] = (
+                df_tab_f["total_faltas"] / df_tab_f["qtd_colaboradores"].where(
+                    df_tab_f["qtd_colaboradores"] > 0)
+            ).round(1)
             if "data_envio" in df_tab_f.columns:
                 df_tab_f["data_envio"] = df_tab_f["data_envio"].dt.strftime(
                     "%d/%m/%Y %H:%M")
             df_tab_f.rename(columns={
                 "sigla": "Filial", "email": "E-mail", "data_envio": "Enviado em",
                 "mes_referencia": "Mês Ref.", "qtd_colaboradores": "Colaboradores",
-                "total_faltas": "Faltas", "status_final": "Status",
+                "total_faltas": "Faltas", "faltas_colab": "Faltas/Colab.",
             }, inplace=True)
 
             busca_f = st.text_input("Buscar", value="", key="fal_busca",
@@ -1593,40 +1599,8 @@ with tab_fal:
             _count_label(len(df_tf2), len(df_tab_f))
             _render_table(df_tf2.sort_values("Faltas", ascending=False))
 
-            # ── Registrar retorno ─────────────────────────────────────────
-            st.markdown("---")
-            with st.expander("Registrar retorno de filial — Faltas", expanded=False):
-                pend_f = (df_fal[df_fal["status_final"].isin(["Aguardando Resposta", "Aguardando Ajuste"])]["sigla"]
-                          .dropna().unique().tolist()) if "status_final" in df_fal.columns else []
-                cr1, cr2, cr3 = st.columns([2, 2, 3])
-                with cr1:
-                    sig_ret = st.selectbox("Filial",
-                                           sorted(pend_f) if pend_f else sorted(df_fal["sigla"].dropna().unique()), key="fal_ret_sig")
-                with cr2:
-                    sta_ret = st.selectbox("Novo Status",
-                                           ["Respondido", "Aguardando Ajuste", "Concluído"], key="fal_ret_sta")
-                with cr3:
-                    obs_ret = st.text_input("Observação", placeholder="Ex: Gerente confirmou via Hangouts",
-                                            key="fal_ret_obs")
-                row_ret = df_fal[df_fal["sigla"] ==
-                                 sig_ret] if sig_ret else pd.DataFrame()
-                mes_ret = (row_ret["mes_referencia"].iloc[-1]
-                           if not row_ret.empty and "mes_referencia" in row_ret.columns
-                           else df_fal["mes_referencia"].iloc[0]
-                           if not df_fal.empty and "mes_referencia" in df_fal.columns
-                           else "")
-                resp_ret = sta_ret in ("Respondido", "Concluído")
-                data_rret = datetime.now().strftime("%Y-%m-%d %H:%M") if resp_ret else None
-                if st.button("💾 Salvar Retorno", type="primary", key="fal_ret_btn"):
-                    if sig_ret and mes_ret:
-                        _salvar_status_fal(
-                            sig_ret, mes_ret, sta_ret, resp_ret, data_rret, obs_ret)
-                        st.cache_data.clear()
-                        st.success(f"✅ {sig_ret} — {mes_ret} → {sta_ret}")
-                        st.rerun()
-                    else:
-                        st.error("Selecione filial e verifique o período.")
-
+            # O retorno das filiais (Faltas) é registrado só na aba Auditoria
+            # (Salvar Fechamento → marcar pendentes como Respondido, com exceções).
             st.markdown("---")
             csv_f = df_tab_f.to_csv(
                 index=False, encoding="utf-8-sig").encode("utf-8-sig")
@@ -2473,12 +2447,22 @@ with tab_gov:
         _sec("Histórico", "Registros por Competência")
         # ── Tabela histórica de fechamentos ──────────────────────────────
         _ghd_cols = ["Competência · ciclo dos dados", "Início do tratamento", "Conclusão", "Dias", "Diverg.", "Faltas",
-                     "Filiais", "Pendências", "Responsável", "Status"]
+                     "Filiais", "Pend. Diverg.", "Pend. Faltas", "Responsável", "Status"]
         _ghd_html = "".join(
             f'<th style="padding:10px 14px;text-align:left;font-size:.7rem;font-weight:600;'
             f'color:{C["txt3"]};letter-spacing:.04em;text-transform:uppercase;white-space:nowrap;">{_h}</th>'
             for _h in _ghd_cols
         )
+        def _pend_fmt(v):
+            """Pendência de um tipo: ('12', cor) — ou ('—', neutro) se ainda não foi sincronizada."""
+            try:
+                if v is None or pd.isna(v):
+                    return "—", C["txt3"]
+                n = int(float(v))
+                return str(n), (C["red"] if n > 0 else C["green"])
+            except Exception:
+                return "—", C["txt3"]
+
         _ghrows = ""
         for _gi, (_, _gr) in enumerate(_hfp.iterrows()):
             _gbbg = C["bg_card"] if _gi % 2 == 0 else C["bg_row"]
@@ -2498,7 +2482,8 @@ with tab_gov:
             _gtdiv = int(float(_gr.get("total_divergencias") or 0))
             _gtfal = int(float(_gr.get("total_faltas") or 0))
             _gtfil = int(float(_gr.get("total_filiais") or 0))
-            _gpend = int(float(_gr.get("pendencias_remanescentes") or 0))
+            _gpend_d, _gpend_d_cor = _pend_fmt(_gr.get("pendencias_divergencias"))
+            _gpend_f, _gpend_f_cor = _pend_fmt(_gr.get("pendencias_faltas"))
             _gresp = str(_gr.get("responsavel") or "—")
             _gst = str(_gr.get("status") or "Aberto")
             _gst_cor = (C["green"] if _gst == "Concluído"
@@ -2511,7 +2496,6 @@ with tab_gov:
                 f'<span style="width:6px;height:6px;border-radius:50%;background:{_gst_cor};"></span>'
                 f'{_gst}</span>'
             )
-            _gpend_cor = C["red"] if _gpend > 0 else C["green"]
             _ghrows += (
                 f'<tr style="background:{_gbbg};">'
                 f'<td style="padding:10px 14px;border-bottom:1px solid {C["border"]};">'
@@ -2529,7 +2513,9 @@ with tab_gov:
                 f'<td style="padding:10px 14px;border-bottom:1px solid {C["border"]};">'
                 f'<span style="font-family:\'IBM Plex Mono\',monospace;color:{C["txt"]};">{_gtfil}</span></td>'
                 f'<td style="padding:10px 14px;border-bottom:1px solid {C["border"]};">'
-                f'<span style="font-family:\'IBM Plex Mono\',monospace;color:{_gpend_cor};font-weight:600;">{_gpend}</span></td>'
+                f'<span style="font-family:\'IBM Plex Mono\',monospace;color:{_gpend_d_cor};font-weight:600;">{_gpend_d}</span></td>'
+                f'<td style="padding:10px 14px;border-bottom:1px solid {C["border"]};">'
+                f'<span style="font-family:\'IBM Plex Mono\',monospace;color:{_gpend_f_cor};font-weight:600;">{_gpend_f}</span></td>'
                 f'<td style="padding:10px 14px;border-bottom:1px solid {C["border"]};">'
                 f'<span style="color:{C["txt"]};font-size:.84rem;">{_gresp}</span></td>'
                 f'<td style="padding:10px 14px;border-bottom:1px solid {C["border"]};">{_gst_html}</td>'
@@ -2537,7 +2523,7 @@ with tab_gov:
             )
         if not _ghrows:
             _ghrows = (
-                f'<tr><td colspan="10" style="padding:40px;text-align:center;'
+                f'<tr><td colspan="11" style="padding:40px;text-align:center;'
                 f'color:{C["txt3"]};">Nenhum registro.</td></tr>'
             )
         st.markdown(
@@ -2557,7 +2543,8 @@ with tab_gov:
             "total_divergencias":       "Divergências",
             "total_faltas":             "Faltas",
             "total_filiais":            "Filiais",
-            "pendencias_remanescentes": "Pendências",
+            "pendencias_divergencias":  "Pend. Divergências",
+            "pendencias_faltas":        "Pend. Faltas",
             "responsavel":              "Responsável",
             "status":                   "Status",
             "observacoes":              "Observações",
@@ -2598,16 +2585,31 @@ with tab_gov:
         )
         _comp_padrao = max(_abertas) if _abertas else _comp_anterior
         _idx_padrao = _comps_disp.index(_comp_padrao) if _comp_padrao in _comps_disp else 0
+        _flash_fech = st.session_state.pop("_fech_flash", None)
+        if _flash_fech:
+            st.success(_flash_fech)
+
+        # Competência fica FORA do st.form de propósito: ao trocá-la a página recarrega e a
+        # lista de filiais pendentes (usada nas exceções abaixo) acompanha a escolha.
+        _fcomp = st.selectbox(
+            "Competência *",
+            options=_comps_disp,
+            format_func=lambda c: f"{_fmt_comp_gov(c)}  ·  ciclo {_fmt_periodo_comp(c)}",
+            index=_idx_padrao,
+            key="form_fech_comp",
+        )
+        _pend_siglas = (
+            sorted(df_fal_full.loc[
+                (df_fal_full["mes_referencia"] == _fcomp) &
+                (df_fal_full["status_final"] == "Aguardando Resposta"), "sigla"
+            ].dropna().unique().tolist())
+            if not df_fal_full.empty and {"mes_referencia", "status_final", "sigla"} <= set(df_fal_full.columns)
+            else []
+        )
+
         with st.form("form_fechamento_ponto", clear_on_submit=True):
             _fc1, _fc2 = st.columns(2)
             with _fc1:
-                _fcomp = st.selectbox(
-                    "Competência *",
-                    options=_comps_disp,
-                    format_func=lambda c: f"{_fmt_comp_gov(c)}  ·  ciclo {_fmt_periodo_comp(c)}",
-                    index=_idx_padrao,
-                    key="form_fech_comp",
-                )
                 _fstatus = st.selectbox(
                     "Status",
                     options=["Aberto", "Em Tratamento", "Concluído"],
@@ -2632,6 +2634,21 @@ with tab_gov:
                 height=80,
                 key="form_fech_obs",
             )
+            st.markdown("**Retorno das filiais — Faltas**")
+            _fmarcar = st.checkbox(
+                f"Ao concluir, marcar como Respondido todas as faltas pendentes desta competência "
+                f"({len(_pend_siglas)} filial(is) aguardando)",
+                value=True,
+                key="form_fech_marcar",
+                help="Só vale com Status = Concluído. Usa a Data de Conclusão como data da resposta. "
+                     "Não altera filiais que já têm outro status. Divergências não são afetadas.",
+            )
+            _fexc = st.multiselect(
+                "Exceto estas filiais (não retornaram — continuam pendentes)",
+                options=_pend_siglas,
+                default=[],
+                key=f"form_fech_exc_{_fcomp}",
+            )
             _fsubmit = st.form_submit_button(
                 "Salvar Fechamento", width="stretch", type="primary"
             )
@@ -2645,9 +2662,17 @@ with tab_gov:
                 if _fdata:
                     _fdados["data_fechamento"] = str(_fdata)
                 DB.salvar_historico_fechamento(_fdados, apenas_sync=False)
-                st.cache_data.clear()
-                st.success(
+                _msg_fech = (
                     f"✓ Fechamento de {_fmt_comp_gov(_fcomp)} registrado com status '{_fstatus}'.")
+                if _fmarcar and _fstatus == "Concluído":
+                    _rm = DB.marcar_faltas_respondidas(
+                        _fcomp, excecoes=_fexc,
+                        data_resposta=f"{_fdata} 00:00" if _fdata else None)
+                    _msg_fech += (
+                        f" Faltas: {_rm['marcadas']} filial(is) marcada(s) como Respondido"
+                        f" · {_rm['mantidas_pendentes']} mantida(s) pendente(s).")
+                st.cache_data.clear()
+                st.session_state["_fech_flash"] = _msg_fech
                 st.rerun()
             except Exception as _fe:
                 st.error(f"Erro ao salvar: {_fe}")
