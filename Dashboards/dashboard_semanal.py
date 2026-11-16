@@ -297,146 +297,147 @@ body{{background:{C['bg_page']};overflow:hidden;-webkit-font-smoothing:antialias
 # ═══════════════════════════════════════════════════════════════════════════
 
 
-@st.cache_data
+# Cache com validade: se o banco falhar, o erro NÃO é guardado (o Streamlit não
+# cacheia exceção) e, se uma carga vier vazia/antiga, ela expira em _CACHE_TTL s.
+# Os botões de ação continuam chamando st.cache_data.clear() para refletir na hora.
+_CACHE_TTL = 300
+_erros_carga: list[str] = []
+
+
+def _carregar(fn, nome: str) -> pd.DataFrame:
+    """Executa um _load_* sem derrubar a página: em caso de erro registra o motivo
+    (exibido em banner na tela) e devolve DataFrame vazio."""
+    try:
+        return fn()
+    except Exception as e:
+        _erros_carga.append(f"{nome}: {type(e).__name__}: {e}")
+        return pd.DataFrame()
+
+
+@st.cache_data(ttl=_CACHE_TTL)
 def _load_div() -> pd.DataFrame:
     if not _DB_OK:
         return pd.DataFrame()
-    try:
-        dados = DB.consultar_divergencias()
-        if not dados:
-            return pd.DataFrame()
-        df = pd.DataFrame(dados)
-        df["data_envio"] = pd.to_datetime(df["data_envio"], errors="coerce")
-        if "data_resposta" in df.columns:
-            df["data_resposta"] = pd.to_datetime(
-                df["data_resposta"], errors="coerce")
-        df["qtd_divergencias"] = pd.to_numeric(
-            df.get("qtd_divergencias", 0), errors="coerce").fillna(0)
-        # Agrupamento por CICLO DE FECHAMENTO (12→11), não por semana ISO de
-        # data_envio — data_envio é só quando o e-mail foi disparado, não
-        # reflete o ciclo real que o Excel importado representa.
-        df["mes"] = df["data_envio"].dt.strftime("%Y-%m")
-        if "ciclo_fechamento" not in df.columns:
-            df["ciclo_fechamento"] = None
-        if "por_tipo" in df.columns:
-            def _pt(v):
-                if isinstance(v, dict):
-                    return v
-                if isinstance(v, str):
-                    try:
-                        return json.loads(v)
-                    except Exception:
-                        return {}
-                return {}
-            df["por_tipo"] = df["por_tipo"].apply(_pt)
-        return df
-    except Exception:
+    dados = DB.consultar_divergencias()
+    if not dados:
         return pd.DataFrame()
+    df = pd.DataFrame(dados)
+    df["data_envio"] = pd.to_datetime(df["data_envio"], errors="coerce")
+    if "data_resposta" in df.columns:
+        df["data_resposta"] = pd.to_datetime(
+            df["data_resposta"], errors="coerce")
+    df["qtd_divergencias"] = pd.to_numeric(
+        df.get("qtd_divergencias", 0), errors="coerce").fillna(0)
+    # Agrupamento por CICLO DE FECHAMENTO (12→11), não por semana ISO de
+    # data_envio — data_envio é só quando o e-mail foi disparado, não
+    # reflete o ciclo real que o Excel importado representa.
+    df["mes"] = df["data_envio"].dt.strftime("%Y-%m")
+    if "ciclo_fechamento" not in df.columns:
+        df["ciclo_fechamento"] = None
+    if "por_tipo" in df.columns:
+        def _pt(v):
+            if isinstance(v, dict):
+                return v
+            if isinstance(v, str):
+                try:
+                    return json.loads(v)
+                except Exception:
+                    return {}
+            return {}
+        df["por_tipo"] = df["por_tipo"].apply(_pt)
+    return df
 
 
-@st.cache_data
+
+@st.cache_data(ttl=_CACHE_TTL)
 def _load_fal() -> pd.DataFrame:
     if not _DB_OK:
         return pd.DataFrame()
-    try:
-        dados = DB.consultar_faltas()
-        if not dados:
-            return pd.DataFrame()
-        df = pd.DataFrame(dados)
-        df["data_envio"] = pd.to_datetime(df["data_envio"], errors="coerce")
-        if "data_resposta" in df.columns:
-            df["data_resposta"] = pd.to_datetime(
-                df["data_resposta"], errors="coerce")
-        df["total_faltas"] = pd.to_numeric(
-            df.get("total_faltas",      0), errors="coerce").fillna(0).astype(int)
-        df["qtd_colaboradores"] = pd.to_numeric(
-            df.get("qtd_colaboradores", 0), errors="coerce").fillna(0).astype(int)
-        df["qtd_registros"] = pd.to_numeric(
-            df.get("qtd_registros",     0), errors="coerce").fillna(0).astype(int)
-        df["semana"] = df["data_envio"].dt.strftime("%Y-W%V")
-        df["mes"] = df["data_envio"].dt.strftime("%Y-%m")
-        return df
-    except Exception:
+    dados = DB.consultar_faltas()
+    if not dados:
         return pd.DataFrame()
+    df = pd.DataFrame(dados)
+    df["data_envio"] = pd.to_datetime(df["data_envio"], errors="coerce")
+    if "data_resposta" in df.columns:
+        df["data_resposta"] = pd.to_datetime(
+            df["data_resposta"], errors="coerce")
+    df["total_faltas"] = pd.to_numeric(
+        df.get("total_faltas",      0), errors="coerce").fillna(0).astype(int)
+    df["qtd_colaboradores"] = pd.to_numeric(
+        df.get("qtd_colaboradores", 0), errors="coerce").fillna(0).astype(int)
+    df["qtd_registros"] = pd.to_numeric(
+        df.get("qtd_registros",     0), errors="coerce").fillna(0).astype(int)
+    df["semana"] = df["data_envio"].dt.strftime("%Y-W%V")
+    df["mes"] = df["data_envio"].dt.strftime("%Y-%m")
+    return df
 
 
-@st.cache_data
+
+@st.cache_data(ttl=_CACHE_TTL)
 def _load_resumo() -> pd.DataFrame:
     if not _DB_OK:
         return pd.DataFrame()
-    try:
-        dados = DB.consultar_resumo_mensal()
-        return pd.DataFrame(dados) if dados else pd.DataFrame()
-    except Exception:
-        return pd.DataFrame()
+    dados = DB.consultar_resumo_mensal()
+    return pd.DataFrame(dados) if dados else pd.DataFrame()
 
 
-@st.cache_data
+
+@st.cache_data(ttl=_CACHE_TTL)
 def _load_fechamentos() -> pd.DataFrame:
     if not _DB_OK:
         return pd.DataFrame()
-    try:
-        dados = DB.consultar_fechamentos()
-        return pd.DataFrame(dados) if dados else pd.DataFrame()
-    except Exception:
-        return pd.DataFrame()
+    dados = DB.consultar_fechamentos()
+    return pd.DataFrame(dados) if dados else pd.DataFrame()
 
 
-@st.cache_data
+
+@st.cache_data(ttl=_CACHE_TTL)
 def _load_historico_ind() -> pd.DataFrame:
     if not _DB_OK:
         return pd.DataFrame()
-    try:
-        dados = DB.consultar_historico_indicadores()
-        return pd.DataFrame(dados) if dados else pd.DataFrame()
-    except Exception:
-        return pd.DataFrame()
+    dados = DB.consultar_historico_indicadores()
+    return pd.DataFrame(dados) if dados else pd.DataFrame()
 
 
-@st.cache_data
+
+@st.cache_data(ttl=_CACHE_TTL)
 def _load_bh_filiais() -> pd.DataFrame:
     if not _DB_OK:
         return pd.DataFrame()
-    try:
-        dados = DB.consultar_banco_horas_filiais()
-        if not dados:
-            return pd.DataFrame()
-        df = pd.DataFrame(dados)
-        for col in ("saldo_positivo_horas", "saldo_negativo_horas"):
-            df[col] = pd.to_numeric(df.get(col, 0), errors="coerce").fillna(0)
-        df["qtd_colaboradores"] = pd.to_numeric(
-            df.get("qtd_colaboradores", 0), errors="coerce").fillna(0).astype(int)
-        return df
-    except Exception:
+    dados = DB.consultar_banco_horas_filiais()
+    if not dados:
         return pd.DataFrame()
+    df = pd.DataFrame(dados)
+    for col in ("saldo_positivo_horas", "saldo_negativo_horas"):
+        df[col] = pd.to_numeric(df.get(col, 0), errors="coerce").fillna(0)
+    df["qtd_colaboradores"] = pd.to_numeric(
+        df.get("qtd_colaboradores", 0), errors="coerce").fillna(0).astype(int)
+    return df
 
 
-@st.cache_data
+
+@st.cache_data(ttl=_CACHE_TTL)
 def _load_bh_top() -> pd.DataFrame:
     if not _DB_OK:
         return pd.DataFrame()
-    try:
-        dados = DB.consultar_banco_horas_top()
-        if not dados:
-            return pd.DataFrame()
-        df = pd.DataFrame(dados)
-        df["saldo_horas"] = pd.to_numeric(
-            df.get("saldo_horas", 0), errors="coerce").fillna(0)
-        return df
-    except Exception:
+    dados = DB.consultar_banco_horas_top()
+    if not dados:
         return pd.DataFrame()
+    df = pd.DataFrame(dados)
+    df["saldo_horas"] = pd.to_numeric(
+        df.get("saldo_horas", 0), errors="coerce").fillna(0)
+    return df
 
 
-@st.cache_data
+
+@st.cache_data(ttl=_CACHE_TTL)
 def _load_hfp() -> pd.DataFrame:
     """Carrega historico_fechamentos_ponto do banco."""
     if not _DB_OK:
         return pd.DataFrame()
-    try:
-        dados = DB.consultar_historico_fechamentos()
-        return pd.DataFrame(dados) if dados else pd.DataFrame()
-    except Exception:
-        return pd.DataFrame()
+    dados = DB.consultar_historico_fechamentos()
+    return pd.DataFrame(dados) if dados else pd.DataFrame()
+
 
 
 def _salvar_status_fal(sigla: str, mes: str, status: str, respondeu: bool,
@@ -655,13 +656,23 @@ def _count_label(exib: int, total: int):
 # ═══════════════════════════════════════════════════════════════════════════
 # DADOS GLOBAIS
 # ═══════════════════════════════════════════════════════════════════════════
-df_div_full = _load_div()
-df_fal_full = _load_fal()
-df_fech_full = _load_fechamentos()
-df_hist_full = _load_historico_ind()
-df_bh_filiais_full = _load_bh_filiais()
-df_bh_top_full = _load_bh_top()
-df_hfp_full = _load_hfp()
+df_div_full = _carregar(_load_div, "div")
+df_fal_full = _carregar(_load_fal, "fal")
+df_fech_full = _carregar(_load_fechamentos, "fechamentos")
+df_hist_full = _carregar(_load_historico_ind, "historico_ind")
+df_bh_filiais_full = _carregar(_load_bh_filiais, "bh_filiais")
+df_bh_top_full = _carregar(_load_bh_top, "bh_top")
+df_hfp_full = _carregar(_load_hfp, "hfp")
+
+if _DB_OK and _erros_carga:
+    st.error(
+        "**Não foi possível ler o banco de dados (Supabase).** Os números abaixo "
+        "podem estar vazios ou incompletos — não significa que não existam dados."
+        + "\n\n"
+        + "\n".join(f"- `{e}`" for e in _erros_carga)
+        + "\n\nVerifique se o projeto Supabase está ativo e se `DATABASE_URL` nos "
+        "Secrets do Streamlit está correta."
+    )
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -719,7 +730,7 @@ with st.sidebar:
         st.error(f"Banco indisponível.\n{_DB_ERR_MSG}")
         st.stop()
 
-    if df_div_full.empty and df_fal_full.empty:
+    if df_div_full.empty and df_fal_full.empty and not _erros_carga:
         st.warning("Nenhum dado encontrado.\nFaça um envio primeiro.")
 
     # ── Seletor global de competência ─────────────────────────────────────
@@ -1785,7 +1796,7 @@ with tab_bh:
 #  TAB 3 — VISÃO EXECUTIVA
 # ═══════════════════════════════════════════════════════════════════════════
 with tab_exec:
-    df_res = _load_resumo()
+    df_res = _carregar(_load_resumo, "resumo")
 
     _exec_comp_label = _fmt_comp_gov(
         competencia_global) if competencia_global else datetime.now().strftime("%d/%m/%Y")

@@ -15,7 +15,13 @@ jobs:
     steps:
       - name: Ping Streamlit app
         run: |
-          curl -s -o /dev/null -w "Streamlit respondeu: %{http_code}\n" https://gestao-ponto-app.streamlit.app || true
+          # Sem "|| true": se o app não responder (HTTP 5xx/4xx/timeout), o job falha
+          # e o GitHub avisa por e-mail — antes o erro era silenciado. Obs.: o Streamlit
+          # Cloud redireciona (3xx) até subdomínios inexistentes, então isto só detecta
+          # indisponibilidade, não valida se a URL é a correta.
+          code=$(curl -s -L -o /dev/null -m 60 -w "%{http_code}" https://gestao-ponto-apps.streamlit.app)
+          echo "Streamlit respondeu: $code"
+          case "$code" in 2*|3*) ;; *) echo "::error::Streamlit fora do ar (HTTP $code)"; exit 1 ;; esac
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -30,10 +36,18 @@ jobs:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
         run: |
           python -c "
-          import os, psycopg2
-          con = psycopg2.connect(os.environ['DATABASE_URL'])
-          cur = con.cursor()
-          cur.execute('SELECT 1')
-          print('Supabase respondeu:', cur.fetchone())
-          con.close()
+          import os, sys, psycopg2
+          url = os.environ.get('DATABASE_URL', '')
+          if not url:
+              print('::error::Secret DATABASE_URL vazio ou nao configurado no GitHub Actions')
+              sys.exit(1)
+          try:
+              con = psycopg2.connect(url, connect_timeout=20)
+              cur = con.cursor()
+              cur.execute('SELECT 1')
+              print('Supabase respondeu:', cur.fetchone())
+              con.close()
+          except Exception as e:
+              print('::error::Supabase NAO respondeu (projeto pausado/removido ou DATABASE_URL desatualizada):', str(e).strip())
+              sys.exit(1)
           "
