@@ -19,7 +19,7 @@ jobs:
           # e o GitHub avisa por e-mail — antes o erro era silenciado. Obs.: o Streamlit
           # Cloud redireciona (3xx) até subdomínios inexistentes, então isto só detecta
           # indisponibilidade, não valida se a URL é a correta.
-          code=$(curl -s -L -o /dev/null -m 60 -w "%{http_code}" https://gestao-ponto-apps.streamlit.app)
+          code=$(curl -s -L -o /dev/null -m 60 -w "%{http_code}" https://gestao-ponto-app.streamlit.app)
           echo "Streamlit respondeu: $code"
           case "$code" in 2*|3*) ;; *) echo "::error::Streamlit fora do ar (HTTP $code)"; exit 1 ;; esac
 

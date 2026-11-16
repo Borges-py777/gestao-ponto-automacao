@@ -701,6 +701,25 @@ def _fmt_periodo_comp(competencia: str) -> str:
         return ""
 
 
+_APP_BUILD = "2026-11-16 · auditoria-lote"   # trocar a cada mudança relevante
+
+
+@st.cache_resource
+def _versao_app() -> str:
+    """Identifica o código em execução (para conferir se o deploy pegou): marcador fixo
+    + hash do git, quando o ambiente de deploy tiver o repositório clonado."""
+    try:
+        import subprocess
+        h = subprocess.run(
+            ["git", "rev-parse", "--short", "HEAD"],
+            cwd=os.path.dirname(os.path.abspath(__file__)),
+            capture_output=True, text=True, timeout=3,
+        ).stdout.strip()
+    except Exception:
+        h = ""
+    return _APP_BUILD + (f" · git {h}" if h else "")
+
+
 # ═══════════════════════════════════════════════════════════════════════════
 # SIDEBAR
 # ═══════════════════════════════════════════════════════════════════════════
@@ -806,6 +825,8 @@ with st.sidebar:
     if st.button("↻  Recarregar dados", width="stretch"):
         st.cache_data.clear()
         st.rerun()
+
+    st.caption(f"Versão do código: {_versao_app()}")
 
 
 # ═══════════════════════════════════════════════════════════════════════════
