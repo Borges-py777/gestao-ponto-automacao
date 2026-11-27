@@ -1,0 +1,31 @@
+name: Testes
+
+# Roda a suíte de testes (pytest) a cada envio para a main e em pull requests.
+# Os testes não usam banco de dados, e-mail nem segredos: o isolamento está em
+# tests/conftest.py.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  pytest:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Baixar o código
+        uses: actions/checkout@v4
+
+      - name: Configurar o Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Instalar dependências
+        run: |
+          pip install -r requirements.txt
+          pip install pytest
+
+      - name: Rodar os testes
+        run: python -m pytest -q

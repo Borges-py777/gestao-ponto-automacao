@@ -126,7 +126,9 @@ gestao-ponto-automacao/
 │   ├── migrar_emails_para_db.py
 │   └── gerar_hash_senha.py        # Gera o hash para o login do dashboard
 │
-├── .github/workflows/keep-alive.yml
+├── tests/                         # Testes automatizados (pytest)
+├── .github/workflows/             # keep-alive.yml e tests.yml
+├── pytest.ini
 ├── .env.example                   # Modelo de configuração (sem valores reais)
 └── requirements.txt
 ```
@@ -208,10 +210,38 @@ Copie `.env.example` para `.env` e preencha. Principais variáveis:
 
 ---
 
+## 🧪 Testes
+
+A suíte tem mais de 100 casos de teste (`pytest`) sobre as regras que mais pesam no
+fechamento do ponto:
+
+| Arquivo | O que verifica |
+|---|---|
+| `test_ciclo_fechamento.py` | Ciclo de ponto (dia 12 → dia 11), competência vigente, prazo de fechamento e ciclo trimestral do banco de horas |
+| `test_separar_relatorio.py` | Roteamento de cada linha do relatório geral para a filial certa (TLV, CDPA) e geração de um arquivo por filial |
+| `test_filiais.py` | Mapa de siglas e códigos, aliases de digitação e integridade do cadastro |
+| `test_utils_arquivos.py` | Competência a partir do caminho, sigla no nome do arquivo e leitura do mapeamento de e-mails |
+| `test_auth.py` | Regras de usuário e senha do dashboard |
+| `test_tempo_br.py` | Horário de Brasília independente do fuso do servidor |
+
+Os testes **não usam o banco, o e-mail nem o `.env`**: o `tests/conftest.py` troca o banco por
+um falso que falha se alguém tentar conectar. Para rodar:
+
+```bash
+pip install pytest
+python -m pytest
+```
+
+Os testes marcados como `xfail` registram defeitos conhecidos, ainda não corrigidos (por
+exemplo, a competência `2026-13` é aceita). A suíte também roda no GitHub Actions a cada envio
+para a `main` (`.github/workflows/tests.yml`).
+
+---
+
 ## 🔮 Próximos passos
 
-- [ ] Testes automatizados com `pytest` nas regras de apuração
-- [ ] CI com lint e testes a cada push (GitHub Actions)
+- [ ] Testes de interface do dashboard com Playwright (login e abas)
+- [ ] Lint automático no CI
 - [ ] Containerização com Docker
 - [ ] Exportação de relatórios em PDF
 - [ ] Integração direta com a API do sistema de ponto
