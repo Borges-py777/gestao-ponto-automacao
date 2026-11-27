@@ -1,144 +1,189 @@
 # 📊 Gestão de Ponto — Automação de Relatórios
 
-> Sistema Python para automação de apuração de ponto, geração e envio de relatórios
-> semanais de divergências e faltas por e-mail, com dashboard interativo de acompanhamento.
+> Sistema Python em produção que apura divergências, faltas e banco de horas de uma rede de
+> ~95 filiais a partir de exports do ERP Protheus/TOTVS, envia os relatórios por e-mail aos
+> gestores de cada unidade e acompanha tudo em um dashboard Streamlit com login.
 
 <p align="left">
   <img src="https://img.shields.io/badge/Python-3.11+-3776AB?style=for-the-badge&logo=python&logoColor=white"/>
-  <img src="https://img.shields.io/badge/SQLite-003B57?style=for-the-badge&logo=sqlite&logoColor=white"/>
+  <img src="https://img.shields.io/badge/PostgreSQL-Supabase-3ECF8E?style=for-the-badge&logo=supabase&logoColor=white"/>
   <img src="https://img.shields.io/badge/Streamlit-FF4B4B?style=for-the-badge&logo=streamlit&logoColor=white"/>
-  <img src="https://img.shields.io/badge/Status-Em%20Desenvolvimento-yellow?style=for-the-badge"/>
+  <img src="https://img.shields.io/badge/n8n-EA4B71?style=for-the-badge&logo=n8n&logoColor=white"/>
+  <img src="https://img.shields.io/badge/GitHub%20Actions-2088FF?style=for-the-badge&logo=githubactions&logoColor=white"/>
+  <img src="https://img.shields.io/badge/Status-Em%20produ%C3%A7%C3%A3o-brightgreen?style=for-the-badge"/>
 </p>
 
 ---
 
-## 🎯 Objetivo
+## 🎯 Problema e solução
 
-Automatizar o processo de apuração e comunicação de ponto de colaboradores em múltiplas
-filiais, eliminando o trabalho manual de geração e envio de relatórios semanais.
-O sistema identifica divergências e ausências, gera relatórios HTML formatados e os
-envia automaticamente por e-mail aos gestores responsáveis de cada unidade.
+**Antes:** apurar o ponto de dezenas de filiais, montar um relatório por unidade e enviar um
+e-mail para cada gestor era um processo manual, repetitivo e difícil de auditar.
+
+**Agora:** o export do ERP cai em uma pasta de rede, o n8n detecta o arquivo, um script Python
+separa os dados por filial, grava o resultado no banco, envia os e-mails e avisa o resultado no
+Telegram. O dashboard mostra o andamento do fechamento, o que já foi respondido e o que está
+com prazo vencido.
+
+---
+
+## 🧭 Arquitetura
+
+```mermaid
+flowchart LR
+    A[Export do Protheus<br/>Excel / pasta de rede] --> B[n8n<br/>gatilho de arquivo + filtro]
+    B --> C[Scripts Python<br/>separar por filial · apurar]
+    C --> D[(PostgreSQL<br/>Supabase)]
+    C --> E[E-mail SMTP<br/>relatório HTML por filial]
+    D --> F[Dashboard Streamlit<br/>com login]
+    B -. falha .-> G[Telegram<br/>notificação de erro]
+    C -. sucesso .-> G
+    H[GitHub Actions<br/>keep-alive a cada 6h] -.-> D
+    H -.-> F
+```
 
 ---
 
 ## ✨ Funcionalidades
 
-- 📧 **Envio automático de e-mails** com relatórios formatados em HTML responsivo
-- 📊 **Relatório de Divergências** — identifica e consolida inconsistências de registro por filial
-- 🗓️ **Relatório de Faltas** — apura e comunica ausências por filial e período
-- 🗄️ **Banco de dados SQLite** como fonte única de verdade (substituiu JSON)
-- 🖥️ **Dashboard interativo** com Streamlit — KPIs, filtros por filial e período, abas por módulo
-- 🔄 **Backup automático** diário do banco de dados
-- ⚡ **Modo headless** para agendamento via Task Scheduler / cron (`--auto-semanal`, `--auto-faltas`)
-- 📦 **Empacotamento em `.exe`** via PyInstaller para distribuição sem Python instalado
+- 📧 **Envio automático** de relatórios em HTML responsivo, com dois modelos de e-mail
+- 📊 **Divergências semanais** — consolida inconsistências de registro por filial
+- 🗓️ **Faltas** — apura e comunica ausências por filial e período (modo individual ou arquivo geral)
+- 🏦 **Banco de horas** — importa o extrato e agrega o saldo por filial
+- ✉️ **Envio avulso** — disparo livre de e-mail, sem gravar histórico
+- 🗺️ **Separação do relatório geral** do ERP em um arquivo por filial
+- ✅ **Retornos** — marca a filial como "Respondido" a partir das linhas coloridas de uma planilha
+- 🖥️ **Dashboard com 7 abas:** Divergências Semanais, Faltas, Banco de Horas, Visão Executiva,
+  Tendências, Auditoria e Importar Retornos
+- 🔐 **Login no dashboard** com senhas em hash SHA-256 (usuários via variável de ambiente)
+- ⚡ **Modo headless** para n8n / Task Scheduler: imprime um resumo em JSON e encerra com
+  código de saída 0/1, com opção `--dry-run` para simular sem enviar nada
+- 🔄 **Backup automático** das tabelas do Postgres para arquivo local
+- 🕒 **Fuso horário único** (`America/Sao_Paulo`), independente do fuso do servidor
 
 ---
 
-## 🛠️ Tecnologias Utilizadas
+## 🛠️ Tecnologias
 
-| Tecnologia | Versão | Uso |
-|---|---|---|
-| Python | 3.11+ | Linguagem principal |
-| SQLite | — | Banco de dados local |
-| Streamlit | latest | Dashboard interativo |
-| smtplib / email | stdlib | Envio de e-mails SMTP |
-| python-dotenv | latest | Gestão de variáveis de ambiente |
-| openpyxl / pandas | latest | Manipulação de planilhas |
-| PyInstaller | latest | Empacotamento do executável |
+| Tecnologia | Uso |
+|---|---|
+| Python 3.11+ | Linguagem principal |
+| PostgreSQL (Supabase) + `psycopg2` | Banco de dados, com pool de conexões |
+| Streamlit + Plotly | Dashboard interativo |
+| `smtplib` / `email` | Envio de e-mails SMTP |
+| pandas / openpyxl | Leitura e tratamento dos exports do ERP |
+| n8n | Orquestração: gatilho por arquivo, execução dos scripts, avisos no Telegram |
+| GitHub Actions | Keep-alive do app e do banco (plano gratuito) |
+| python-dotenv | Variáveis de ambiente |
 
 ---
 
-## 📁 Estrutura do Projeto
+## 🧱 Decisões de projeto
+
+- **Banco como fonte única de verdade.** O sistema evoluiu de JSON para SQLite e, depois, para
+  PostgreSQL no Supabase (existe script de migração). O schema é criado e atualizado a cada
+  inicialização de forma idempotente (`CREATE ... IF NOT EXISTS`).
+- **Conexão direta ao Postgres**, via pooler do Supabase, com uma *role* de privilégio mínimo
+  restrita às tabelas do app. A segurança vem da aplicação e das permissões da role, e não de RLS.
+- **Segredos fora do código:** `.env` local (não versionado), *Secrets* do Streamlit Cloud e do
+  GitHub Actions em produção. O repositório traz apenas o `.env.example`.
+- **Uma única fonte para o mapa de filiais** (`Utils/filiais.py`) e para o relógio do sistema
+  (`Utils/tempo_br.py`), evitando duplicação de regras.
+- **Falha visível:** o keep-alive falha de verdade quando o app ou o banco não respondem, e o n8n
+  avisa qualquer erro no Telegram.
+
+---
+
+## 📁 Estrutura do projeto
 
 ```
 gestao-ponto-automacao/
 │
-├── Dashboards/                    # Dashboard interativo
-│   └── dashboard_semanal.py       # Streamlit — KPIs, filtros, abas
+├── Projeto/
+│   └── envio_menu.py              # Ponto de entrada: menu interativo + modo headless
 │
-├── Data/                          # Camada de dados (não versionada)
-│   ├── .gitkeep                   # Mantém a pasta no repositório
-│   └── sample/                    # Dados fictícios para demonstração
-│       └── gestao_ponto_sample.db
+├── Envio/                         # Uma rotina por tipo de envio
+│   ├── envio_semanal.py           # Divergências semanais
+│   ├── envio_faltas.py            # Faltas
+│   ├── envio_banco_horas.py       # Banco de horas
+│   └── envio_avulso.py            # E-mail livre (não grava histórico)
 │
-├── Envio/                         # Módulos de geração e envio de relatórios
-│   ├── envio_faltas.py            # Relatório e envio de faltas
-│   └── envio_semanal.py           # Relatório e envio de divergências semanais
+├── Dashboards/
+│   └── dashboard_semanal.py       # Streamlit — KPIs, filtros e 7 abas
 │
-├── Projeto/                       # Ponto de entrada do sistema
-│   └── envio_menu.py              # Menu principal + modo headless (CLI)
+├── Utils/
+│   ├── database.py                # Pool de conexão com o Postgres
+│   ├── db_manager.py              # Camada de dados (schema, queries, CRUD)
+│   ├── auth.py                    # Login do dashboard
+│   ├── filiais.py                 # Mapa sigla ↔ código de filial
+│   ├── tempo_br.py                # Fuso America/Sao_Paulo
+│   └── utils.py                   # Datas, formatação e envio SMTP
 │
-├── Scripts/                       # Suporte de Scripts para facilitar
-│   └── importar_retornos_excel.py # Preenchimento de KPIS no Dashboard
+├── Scripts/                       # Suporte (fora do fluxo principal)
+│   ├── separar_relatorio_geral.py # Quebra o relatório geral em um arquivo por filial
+│   ├── importar_retornos_excel.py # Marca filiais como "Respondido"
+│   ├── migrar_sqlite_para_supabase.py
+│   ├── migrar_emails_para_db.py
+│   └── gerar_hash_senha.py        # Gera o hash para o login do dashboard
 │
-├── Utils/                         # Utilitários compartilhados
-│   ├── db_manager.py              # CRUD e queries no banco SQLite
-│   └── utils.py                   # Funções auxiliares (datas, formatação)
-│
+├── .github/workflows/keep-alive.yml
 ├── .env.example                   # Modelo de configuração (sem valores reais)
-├── .gitignore                     # Proteção de arquivos sensíveis
-├── requirements.txt               # Dependências do projeto
-└── README.md                      # Este arquivo
+└── requirements.txt
 ```
 
 ---
 
-## 🚀 Como Instalar
+## 🚀 Como instalar
 
-### Pré-requisitos
-
-- Python 3.11 ou superior
-- Git
-
-### Passo a passo
+Pré-requisitos: Python 3.11+ e Git.
 
 ```bash
 # 1. Clone o repositório
-git clone https://github.com/seu-usuario/gestao-ponto-automacao.git
+git clone https://github.com/Borges-py777/gestao-ponto-automacao.git
 cd gestao-ponto-automacao
 
 # 2. Crie e ative o ambiente virtual
 python -m venv venv
-
-# Windows
-venv\Scripts\activate
-
-# Linux / macOS
-source venv/bin/activate
+venv\Scripts\activate          # Windows
+# source venv/bin/activate     # Linux / macOS
 
 # 3. Instale as dependências
 pip install -r requirements.txt
 
 # 4. Configure as variáveis de ambiente
-cp .env.example .env
-# Edite o arquivo .env com suas credenciais reais
-
+cp .env.example .env           # depois preencha com seus valores
 ```
+
+> O sistema usa PostgreSQL. Informe a `DATABASE_URL` no `.env` e teste a conexão com
+> `python Utils/database.py`.
 
 ---
 
-## ▶️ Como Executar
+## ▶️ Como executar
 
-### Menu interativo (uso normal)
+### Menu interativo
 
 ```bash
 python Projeto/envio_menu.py
 ```
 
-### Modo headless — agendável via Task Scheduler ou cron
+### Modo headless (n8n, Task Scheduler ou cron)
 
 ```bash
-# Envio semanal de divergências
-python Projeto/envio_menu.py --auto-semanal
+# Divergências semanais
+python Projeto/envio_menu.py --auto-semanal --pasta "<pasta>"
 
-# Envio de relatório de faltas
-python Projeto/envio_menu.py --auto-faltas
+# Faltas, um arquivo por filial
+python Envio/envio_faltas.py --auto --modo individual --pasta "<pasta>" --competencia 2026-08
 
-# Simulação sem envio real (dry run)
-python Projeto/envio_menu.py --dry-run-semanal
+# Banco de horas
+python Envio/envio_banco_horas.py --auto --arquivo "<extrato.xlsx>" --competencia 2026-10
+
+# Simulação, sem envio real
+python Envio/envio_semanal.py --auto --pasta "<pasta>" --dry-run
 ```
 
-### Dashboard interativo
+### Dashboard
 
 ```bash
 streamlit run Dashboards/dashboard_semanal.py
@@ -148,42 +193,37 @@ streamlit run Dashboards/dashboard_semanal.py
 
 ## ⚙️ Configuração do `.env`
 
-Copie `.env.example` para `.env` e preencha:
+Copie `.env.example` para `.env` e preencha. Principais variáveis:
 
-```dotenv
-SMTP_REMETENTE=seuemail@dominio.com.br
-SMTP_SENHA=xxxx xxxx xxxx xxxx   # Senha de App do Gmail
-SMTP_HOST=smtp.gmail.com
-SMTP_PORT=465
-NOME_EMPRESA=Nome da Empresa
-DIAS_LIMITE_REENVIO=3
-MAX_TENTATIVAS=2
-```
+| Variável | Para quê |
+|---|---|
+| `SMTP_REMETENTE`, `SMTP_SENHA`, `SMTP_HOST`, `SMTP_PORT` | Conta e servidor de e-mail (senha de app) |
+| `DATABASE_URL` | Conexão com o Postgres/Supabase |
+| `APP_USERS` | Usuários do dashboard no formato `usuario:hash_sha256` |
+| `NOME_EMPRESA`, `RESPONSAVEL` | Textos exibidos nos e-mails e na auditoria |
+| `DIAS_LIMITE_REENVIO`, `MAX_TENTATIVAS` | Prazo de resposta e tentativas de reenvio |
 
-> **Como gerar a Senha de App do Gmail:**
-> Conta Google → Segurança → Verificação em 2 etapas → Senhas de app
+> **Nunca versione o `.env`.** Para gerar o hash de senha do dashboard, use
+> `python Scripts/gerar_hash_senha.py`.
 
 ---
 
-## 🔮 Melhorias Futuras
+## 🔮 Próximos passos
 
-- [ ] Agendamento nativo com `APScheduler` (sem dependência de Task Scheduler)
-- [ ] Autenticação no dashboard com `streamlit-authenticator`
+- [ ] Testes automatizados com `pytest` nas regras de apuração
+- [ ] CI com lint e testes a cada push (GitHub Actions)
+- [ ] Containerização com Docker
 - [ ] Exportação de relatórios em PDF
-- [ ] Testes unitários com `pytest` (meta: cobertura > 80%)
-- [ ] CI/CD com GitHub Actions (lint + testes automáticos no push)
-- [ ] Containerização com Docker para facilitar deploy
-- [ ] Integração com API de ponto eletrônico
-- [ ] Notificações via WhatsApp (Twilio / Z-API)
+- [ ] Integração direta com a API do sistema de ponto
 
 ---
 
 ## 👨‍💻 Autor
 
-**Lucas** — *LuCa$*
+**Lucas Borges da Silva**
 
-[![GitHub](https://img.shields.io/badge/GitHub-seu--usuario-181717?style=flat&logo=github)](https://github.com/Borges-py777)
-[![LinkedIn](https://img.shields.io/badge/LinkedIn-seu--perfil-0A66C2?style=flat&logo=linkedin)](https://linkedin.com/in/lucas-borges-8433372b5)
+[![GitHub](https://img.shields.io/badge/GitHub-Borges--py777-181717?style=flat&logo=github)](https://github.com/Borges-py777)
+[![LinkedIn](https://img.shields.io/badge/LinkedIn-Lucas%20Borges-0A66C2?style=flat&logo=linkedin)](https://linkedin.com/in/lucas-borges-8433372b5)
 
 ---
 
@@ -191,5 +231,5 @@ MAX_TENTATIVAS=2
 
 Este projeto está sob a licença MIT. Veja o arquivo [LICENSE](LICENSE) para detalhes.
 
-> ⚠️ Os dados utilizados neste repositório são **fictícios**, gerados para fins de demonstração.
-> Nenhum dado real de colaboradores ou da empresa está presente neste repositório.
+> ⚠️ Nenhum dado real de colaboradores é versionado neste repositório: bancos, exports do ERP e
+> credenciais ficam fora do Git (veja o `.gitignore`).
