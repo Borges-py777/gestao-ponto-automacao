@@ -24,7 +24,7 @@ jobs:
           case "$code" in 2*|3*) ;; *) echo "::error::Streamlit fora do ar (HTTP $code)"; exit 1 ;; esac
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v6
         with:
           python-version: "3.12"
 

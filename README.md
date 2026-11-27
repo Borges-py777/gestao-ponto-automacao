@@ -11,6 +11,7 @@
   <img src="https://img.shields.io/badge/n8n-EA4B71?style=for-the-badge&logo=n8n&logoColor=white"/>
   <img src="https://img.shields.io/badge/GitHub%20Actions-2088FF?style=for-the-badge&logo=githubactions&logoColor=white"/>
   <img src="https://img.shields.io/badge/Status-Em%20produ%C3%A7%C3%A3o-brightgreen?style=for-the-badge"/>
+  <a href="https://github.com/Borges-py777/gestao-ponto-automacao/actions/workflows/tests.yml"><img src="https://github.com/Borges-py777/gestao-ponto-automacao/actions/workflows/tests.yml/badge.svg" alt="Testes"/></a>
 </p>
 
 ---
