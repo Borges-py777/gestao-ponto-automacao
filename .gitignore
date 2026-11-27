@@ -13,6 +13,7 @@ exemplo_env
 **/secrets.*
 config_local.py
 Scripts/sql/criar_role_minima.sql
+CLAUDE.md
 
 # -----------------------------------------------------------------------------
 # 🔴 BANCO DE DADOS — dados reais de funcionários
